@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.7.0](https://github.com/camunda/infra-tools/compare/1.6.0...1.7.0) (2026-12-01)
+
+
+### Features
+
+* **node:** publish 26.14.0 ([a3b49c4](https://github.com/camunda/infra-tools/commit/a3b49c405440b83db0d0bc3b98ccc0ec07ba7e03))
+
 ## [1.6.0](https://github.com/camunda/infra-tools/compare/1.5.0...1.6.0) (2026-11-25)
 
 
