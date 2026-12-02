@@ -4,7 +4,8 @@
 // AWS with that password on every request, no token exchange; with aws too, also STS and the ECR API, which give that password
 // to a runner's IRSA role, and S3, where blob downloads redirect (aws.s3Host), recording the Authorization header it gets.
 import { createServer } from 'node:http';
-import { MEDIA_TYPES, sha256 } from '../lib/oci.mjs';
+import { ENVELOPE_ARTIFACT_TYPE, ENVELOPE_MEDIA_TYPE, envelopeBytes, indexOf, signatureTag } from '../lib/contract.mjs';
+import { EMPTY_CONFIG, manifestBytes, MEDIA_TYPES, sha256 } from '../lib/oci.mjs';
 import { indexEntries, ociIndex } from '../lib/oci-index.mjs';
 
 export const REPOSITORY = 'camunda/infra-tools';
@@ -87,6 +88,24 @@ export class FakeRegistry {
     const { index, manifests } = ociIndex(entries);
     for (const manifest of Object.values(manifests)) this.addManifest(manifest);
     this.addManifest(index, tag);
+  }
+
+  // The index of a tools.json (contract indexOf) with its manifests, tagged with each tag; returns its digest.
+  addIndexOf(tools, tags = []) {
+    const { index, manifests, digest } = indexOf(tools);
+    for (const manifest of Object.values(manifests)) this.addManifest(manifest);
+    this.addManifestBytes(manifestBytes(index), index.mediaType);
+    for (const tag of tags) this.addManifestBytes(manifestBytes(index), index.mediaType, tag);
+    return digest;
+  }
+
+  // The signature artifact of an index (PLAN.md D13), as the release pushes it: tagged signatureTag(index digest), empty config,
+  // one layer holding the envelope.
+  addSignature(indexDigest, envelope) {
+    const bytes = envelopeBytes(envelope);
+    this.addBlob(Buffer.from('{}'));
+    const layer = { mediaType: ENVELOPE_MEDIA_TYPE, digest: this.addBlob(bytes), size: bytes.length };
+    return this.addManifest({ schemaVersion: 2, mediaType: MEDIA_TYPES.manifest, artifactType: ENVELOPE_ARTIFACT_TYPE, config: EMPTY_CONFIG, layers: [layer] }, signatureTag(indexDigest));
   }
 
   indexEntries(tag) {
