@@ -1,0 +1,58 @@
+[
+  {
+    "version": "26.13.1",
+    "line": "26",
+    "folderVersion": "26.13.1",
+    "revision": 1,
+    "tag": "node-26.13.1-r1",
+    "cacheFolder": "node",
+    "addToPath": null,
+    "platforms": {
+      "linux/amd64": {
+        "archFolder": "x64",
+        "manifest": "sha256:37442278257d455a3b2c487d6f9a3ff09b7b1ae20ae2eb0efe1fc3adf7c97960",
+        "digest": "sha256:c88be295c94d8e9d8b187a41c751441add795aacf0bc8344feb1a08ff8dcd89f",
+        "size": 64807411,
+        "mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+        "upstream": "sha256:5c063e46bab0fbc1c17cc445d7ff129cbdcd0471be6ed83b6ab864f8143bc864"
+      },
+      "linux/arm64": {
+        "archFolder": "arm64",
+        "manifest": "sha256:d5e60e9c3efd81fdd752df5ee81ce887f23b2d3cb075770893c0001290c66707",
+        "digest": "sha256:556169e1a1ee40200a320ec8c71958c285db1ce5406a776959b3ee4c901ee7cf",
+        "size": 64846693,
+        "mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+        "upstream": "sha256:89e1853138db51e8b82d3e98ba9c0d3f2956a28e5e55ea1b7e12d25aae92d5dd"
+      }
+    },
+    "publishedAt": "2026-12-02T23:03:13.974Z"
+  },
+  {
+    "version": "26.14.0",
+    "line": "26",
+    "folderVersion": "26.14.0",
+    "revision": 1,
+    "tag": "node-26.14.0-r1",
+    "cacheFolder": "node",
+    "addToPath": null,
+    "platforms": {
+      "linux/amd64": {
+        "archFolder": "x64",
+        "manifest": "sha256:0dcbecc27684f66aac62ac0b7ee9ba125f2632988f808eabff4d160dfc4a2052",
+        "digest": "sha256:ee82b3d504a85240b6486c2233feb234d6c50a55b0150f76a8275ac812e0ec61",
+        "size": 65838439,
+        "mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+        "upstream": "sha256:9d71dc178e15eb59247e7acfc863b1ad501d0c8feffbec81ff775d43cfb0e8f1"
+      },
+      "linux/arm64": {
+        "archFolder": "arm64",
+        "manifest": "sha256:289f20ead84d2396c0bf1507b43503f7a0027b6a9a6626906384f5af8f8cd644",
+        "digest": "sha256:82b9b5941f3c7a5b4792f216a304015193dedef1af89f1e2a1d75dfdae5e7b19",
+        "size": 65368418,
+        "mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+        "upstream": "sha256:99064162db575e6a4cf77a6c34ea278b41d535808078766ec6ebd833915e872b"
+      }
+    },
+    "publishedAt": "2026-12-02T23:03:25.803Z"
+  }
+]
