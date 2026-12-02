@@ -1,12 +1,5 @@
 # Changelog
 
-## [1.8.1](https://github.com/camunda/infra-tools/compare/1.8.0...1.8.1) (2026-12-02)
-
-
-### Bug Fixes
-
-* **jq:** republish 1.8.2 (r2) ([3886b6a](https://github.com/camunda/infra-tools/commit/3886b6a1de02429bc4c7c4c142a8bf4eefce9bcc))
-
 ## [1.8.0](https://github.com/camunda/infra-tools/compare/1.7.0...1.8.0) (2026-12-02)
 
 
