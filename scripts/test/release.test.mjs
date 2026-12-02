@@ -108,6 +108,18 @@ test('a released version changed without a higher revision fails the release; a 
   assert.deepEqual(versions(releaseTools(r.git, { version: '2.1.0', target: deleted, previous })), ['jq 1.8.1 r1']);
 });
 
+test('a version taken off removed stays out of the index when another version of its tool is recorded, until its next revision', async () => {
+  const r = await repo();
+  const node = (version, options) => versionItem('node', version, options);
+  await r.commit({ 'tools/node/tool.json': toolDefinition(['26.12.0']), 'published/node.json': record(node('26.12.0'), node('26.13.1')) });
+  r.tag('2.0.0');
+  const previous = { version: '2.0.0', tools: toolsJson('2.0.0', { node: [node('26.13.1')] }) };
+  const unremoved = await r.commit({ 'tools/node/tool.json': toolDefinition(), 'published/node.json': record(node('26.12.0'), node('26.13.1'), node('26.14.0')) });
+  assert.deepEqual(versions(releaseTools(r.git, { version: '2.1.0', target: unremoved, previous })), ['node 26.13.1 r1', 'node 26.14.0 r1']);
+  const rebuilt = await r.commit({ 'published/node.json': record(node('26.12.0', { revision: 2 }), node('26.13.1'), node('26.14.0')) });
+  assert.deepEqual(versions(releaseTools(r.git, { version: '2.1.0', target: rebuilt, previous })), ['node 26.12.0 r2', 'node 26.13.1 r1', 'node 26.14.0 r1']);
+});
+
 test('a previous tools.json is trusted only once its envelope verifies with the keyring and names this release and these bytes', async () => {
   const [key, other] = [keyPair(), keyPair()];
   const keyring = { [key.keyId]: key.publicKeyPem };
