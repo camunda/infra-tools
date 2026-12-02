@@ -1,6 +1,6 @@
 ---
 name: infra-tools
-description: Installs the selected tools into the runner tool cache from the infra-tools index, and puts plain tools on PATH.
+description: Installs the selected tools into the runner tool cache from the signed infra-tools index, and puts plain tools on PATH.
 
 inputs:
   tools:
@@ -20,10 +20,10 @@ inputs:
     default: ${{ github.token }}
   index:
     description: >-
-      Index to install from, `<registry>/<repository>:<tag>` (tests; mirrors: `INFRA_TOOLS_MIRROR`). Default: the pinned release's, `ghcr.io/camunda/infra-tools:X.Y.Z-tools`.
+      Index, `<registry>/<repository>:<tag>` or `<registry>/<repository>@sha256:<hex>` (default `ghcr.io/camunda/infra-tools:latest`), signed by a key of this action.
     default: ''
   summary:
-    description: '`true` adds a table of the selected tools (version, result, tool cache path) to the job summary.'
+    description: '`true` adds a table of the selected tools (version, result, tool cache path) to the job summary, under the index digest and release it always records.'
     default: 'false'
 
 outputs:
