@@ -111,7 +111,7 @@ const RUN_STEPS = {
 // Lines of a step log kept in a run failure report: its error is at the end.
 const RUN_LOG_LINES = 50;
 
-// The report of a reconciler step that failed (step: plan, push, record or completeness): the end of its log, under subject
+// The report of a reconciler step that failed (step: plan, push, record, commit or completeness): the end of its log, under subject
 // (the step by default, the tool image tag for a push). Without a log, the job failed before the step ran or logged anything.
 export function runFailureReport({ step, subject = step, log }) {
   if (!(step in RUN_STEPS)) throw new Error(`unknown reconciler step ${step}: ${Object.keys(RUN_STEPS).join(', ').replace(/, (\w+)$/, ' or $1')}`);
