@@ -182,6 +182,17 @@ Each item needs a go before it is done.
 
 The branch signs only with the test key, committed in `action/keys/` on the branch only; it never enters the prod keyring, so nothing signed from the branch can be replayed after the merge. A CI check fails when a test key reaches `main`, and everything the branch released or recorded is deleted before the merge, so the reconciler republishes on `main` and the first prod release starts from those records (bootstrap).
 
+### Gated steps (prepared, waiting for a go)
+
+1. Push `refactor-architecture` and open the draft pull request (`camunda/infra-tools`).
+2. infra-core: push `infra-1138-infra-tools-signing` (worktree `infra-core.worktrees/infra-1138-infra-tools-signing`, based on `stage`), open the pull request to `stage`, check the plans (`camunda-ci-prod-gcp`, `camunda-ci-eks` prod, `vault-stage`, `vault-prod`; the other users of the changed workload identity module must show no change), apply, promote to `master`.
+3. Records App (org admin): create it with `contents: write`, install it on `camunda/infra-tools` only, generate a private key; a Vault admin runs `vault kv put secret/products/infra-tools/ci/records RECORDS_APP_ID=<app id> RECORDS_APP_KEY=@<key>.pem`.
+4. `camunda/infra-tools` settings: secret `VAULT_RECORDS_JWT_ROLE=github-actions-infra-tools-records-ci`; variables `SIGNING_WIF_PROVIDER=projects/502682377344/locations/global/workloadIdentityPools/infra-tools-signing/providers/gha-provider` and `SIGNING_KEY_VERSIONS=projects/ci-30-162810/locations/europe-west1/keyRings/infra-tools-signing/cryptoKeys/infra-tools-index-test/cryptoKeyVersions/1` (`SIGNING_SERVICE_ACCOUNT` unset); environments `release-signing`, `records` and `github-pages` deploying from `main` and `refactor-architecture`; Pages built by workflow, public; branch protection on `refactor-architecture` for the test window.
+5. Wipe: GitHub releases and tags, GHCR package versions, mirror repositories (no consumer found in the `camunda` org).
+6. Test key: `gcloud kms keys versions get-public-key 1 --key infra-tools-index-test --keyring infra-tools-signing --location europe-west1 --project ci-30-162810`, committed as `action/keys/<keyId>.pem` with its keyId in `action/keys/test-keys.txt`; then the release tests R1 to R10.
+7. Before merge: remove the TEST WINDOW markers (`release.yml`, `reconcile.yml`, infra-core), the test key and its keyId, the branch's releases, tags, packages and records; reset the release-please manifest; set `action/min-release`; M3 rulesets; bind the prod key and switch `SIGNING_KEY_VERSIONS` to `infra-tools-index`.
+8. After merge: the shared repository branch `infra-1138-infra-tools-action` (`infra-global-github-actions.worktrees/`), synced with the merged action.
+
 ### Order
 
 01. Contract commit (main session): schemas for records, `tools.json`, statement and index annotations; signing adapter (KMS or local key) and registry adapter interfaces; test skeletons. Every workstream starts from it.
