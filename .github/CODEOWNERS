@@ -1,8 +1,13 @@
-# Deactivated for now: re-enable these rules in camunda/infra-tools#35.
+# Critical paths: the code that builds, signs and releases the tools, the keys the builds trust, and the action consumers run.
+# The `main` ruleset requires a review from the infra maintenance DRI on changes to them (code owner review).
+/.github/CODEOWNERS  @camunda/infra-maintenance-dri
+/.github/**          @camunda/infra-maintenance-dri
+/scripts/**          @camunda/infra-maintenance-dri
+/build/**            @camunda/infra-maintenance-dri
+/tools/*/*.sh        @camunda/infra-maintenance-dri
+/tools/*/keys/**     @camunda/infra-maintenance-dri
+/action/**           @camunda/infra-maintenance-dri
+/action.yml          @camunda/infra-maintenance-dri
 
-# *                   @camunda/infrastructure
-
-# Critical paths: require review from the infra maintenance DRI
-# .github/CODEOWNERS  @camunda/infra-maintenance-dri
-# .github/config/     @camunda/infra-maintenance-dri
-# .github/workflows/  @camunda/infra-maintenance-dri
+# Deactivated for now: every other path, owned by the whole infra team (camunda/infra-tools#35).
+# *                  @camunda/infrastructure
