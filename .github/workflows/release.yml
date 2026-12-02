@@ -1,24 +1,44 @@
 ---
 name: Release
 
-# Releases (ADR 0013), in one job whose steps each check their own end state and do nothing once it is
-# reached, so a run repeated after any failure completes the release: release-please creates release X.Y.Z as a draft, without
-# its tag, once GitHub auto-merged its release PR (release-merge.yml; config in .github/config/); release.mjs then pushes its
-# X.Y.Z-tools index to ghcr.io, copies it to every mirror, adds the Added / Replaced / Retired tables to its notes,
-# attaches tools.json and publishes the draft last, which creates its tag; and release-please opens or updates the next release
-# PR only once every step passed, so there is at most one draft and the PR's changelog starts at an existing tag. A failed step,
-# or a failed step of the job outside them (setup), is a run failure tracked in its failure issue (ADR 0012), which alerts
-# #infra-alerts when it opens or reopens. Transient registry and GitHub API errors are retried inside the scripts, call by call.
-# A manual run follows a fix that needs no push (a retargeted draft, a mirror back up).
+# Releases (PLAN.md "Release (resumable)", D7, D8, D13, D15, D16, M1, M4), in jobs whose steps each check their own end state
+# and do nothing once it is reached, so rerunning the workflow (or its failed jobs) resumes a release (D8):
+# - prepare: release-please creates release X.Y.Z as a draft, without its tag, at the merge commit of its release PR, which GitHub
+#   auto-merged (release-merge.yml; config in .github/config/); release.mjs prepare builds its tools.json and its index from the
+#   previous published release's tools.json, verified with its signature, and the records changed since (D7), verifies each new
+#   tool image on ghcr.io, pushes the X.Y.Z-tools index there and copies the new tool images and the index to every mirror;
+# - sign: sign.mjs, without npm (M1), rebuilds the index on its own and signs its statement with Cloud KMS (M4), only when its
+#   digest is the one pushed;
+# - attach: release.mjs attach pushes the signature artifact to every mirror and ghcr.io, attaches tools.json and
+#   index.envelope.json to the draft and adds the Added / Replaced / Removed tables to its notes;
+# - smoke: the action at the release's commit installs jq and node from X.Y.Z-tools, signature verified;
+# - publish: release.mjs publish publishes the draft, which creates its tag, moves latest on the mirrors, then on ghcr.io, and
+#   builds the Renovate files of the Pages site (D16); release-please then opens or updates the next release PR, only once every
+#   step passed, so there is at most one draft and the PR's changelog starts at an existing tag;
+# - pages: deploys the Renovate files, last;
+# - failure-issues: a failed step, or a failed job outside its steps (setup), is a run failure tracked in its failure issue
+#   (ADR 0012), which alerts #infra-alerts when it opens or reopens.
+# Without a draft, the latest published release is the release in progress: a run still moves its latest and deploys its Pages
+# site when they are not done. Transient registry and GitHub API errors are retried inside the scripts, call by call.
+# A release dropped before it is signed is abandoned by deleting its draft and reverting its release PR. Once signed, its number
+# is never reused, even dropped (D8): its signature names it, so the next release PR gets a commit with a `Release-As: <next
+# X.Y.Z>` footer, above the dropped number.
 on:
   push:
     branches:
     - main
   workflow_dispatch:
+    inputs:
+      fail-at:
+        # Rerun the failed jobs to resume (D8).
+        description: >-
+          Test hook (R3): the step that fails once, after its work, on the first attempt: drafts, index, mirror.<name>, sign, notes, smoke, undraft, latest or pages.
+        type: string
+        default: ''
 
 permissions: {}
 
-# One run at a time, never cancelled: a run publishes the release the previous one may have created.
+# One run at a time, never cancelled: a run resumes the release the previous one may have left.
 concurrency:
   group: release
   cancel-in-progress: false
@@ -26,25 +46,35 @@ concurrency:
 env:
   IMAGE: ghcr.io/camunda/infra-tools
   OUT: build/out/release
+  # <name>=<user>@<registry>/<repository>, logged in with the token of the job's login step for that mirror (MIRROR_TOKEN_<NAME>).
+  MIRRORS: >-
+    gar=oauth2accesstoken@europe-west1-docker.pkg.dev/ci-30-162810/infra-tools/camunda/infra-tools ecr=AWS@463214588456.dkr.ecr.eu-central-1.amazonaws.com/camunda/infra-tools
+  PAGES_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
+  FAIL_AT: ${{ github.run_attempt == '1' && inputs.fail-at || '' }}
 
 jobs:
-  release:
-    name: Release
-    # Only main releases: a manual run on another branch would publish with its unreviewed scripts.
-    if: github.ref == 'refs/heads/main'
+  prepare:
+    name: Prepare the release
+    # Only main releases, and refactor-architecture during its release tests (PLAN.md R1–R10; removed before its merge): a manual
+    # run on another branch would publish with its unreviewed scripts.
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/refactor-architecture'
     permissions:
       contents: read
       id-token: write # Vault OIDC/JWT auth, and the OIDC login to the mirrors' clouds
-      issues: write # open, update and close the failure issues
       packages: write # push the index to ghcr.io
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    outputs:
+      release: ${{ steps.release.outputs.release }}
+      draft: ${{ steps.release.outputs.draft }}
+      target: ${{ steps.release.outputs.target }}
+      index: ${{ steps.release.outputs.index }}
     steps:
-    # First: the failure issues step needs the scripts and runbooks, whichever later step fails.
+    # The whole history and every tag: the index is built from the records changed since the previous release's tag (D7).
     - name: Checkout
-      id: checkout
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
+        fetch-depth: 0
         persist-credentials: false
 
     - name: Import Secrets
@@ -60,46 +90,41 @@ jobs:
         secrets: |
           secret/data/products/infra/ci/infra-releases RELEASES_APP_ID;
           secret/data/products/infra/ci/infra-releases RELEASES_APP_KEY;
-          secret/data/products/infra/ci/infra-core SLACK_WEBHOOK_INFRA_ALERTS;
 
-    # The infra-releases App: its release PRs, and the tag that publishing a draft creates, start the workflows a job
-    # token's would not.
+    # The infra-releases App: its draft listing, and the release PRs and tags that start the workflows a job token's would not.
     - name: Generate a GitHub token
       id: app-token
       uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
       with:
         app-id: ${{ steps.vault-secrets.outputs.RELEASES_APP_ID }}
         private-key: ${{ steps.vault-secrets.outputs.RELEASES_APP_KEY }}
-        permission-contents: write # release commits on the release PR branch, the draft release, its notes and tools.json, its publication
+        permission-contents: write # the draft release, and listing it
         permission-issues: write # release PR labels
-        permission-pull-requests: write # the release PR
-        permission-workflows: write # update and publish a draft whose target commit changes a workflow file and is no longer a branch head
+        permission-pull-requests: write # release PR labels
 
-    # Called directly, not through the shared release action, which exposes neither skip input (ADR 0013).
+    # Called directly, not through the shared release action, which exposes neither skip input. target-branch: the branch of the
+    # run, so a manual run on refactor-architecture releases its own release PR.
     - name: Create the draft release
-      id: draft
       uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
       with:
         token: ${{ steps.app-token.outputs.token }}
         config-file: .github/config/release-please-config.json
         manifest-file: .github/config/.release-please-manifest.json
+        target-branch: ${{ github.ref_name }}
         skip-github-pull-request: true
 
     # No dependency cache in a job that publishes: a poisoned cache would reach the release (zizmor cache-poisoning).
     - name: Set up Node.js
-      id: node
       uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       with:
         node-version-file: .tool-versions
         package-manager-cache: false
 
     - name: Install dependencies
-      id: dependencies
-      run: npm ci --prefix scripts
+      run: npm ci --ignore-scripts --prefix scripts
 
     # Login steps per mirror. infra-tools-mirror-sa and the infra-tools-mirror role can only write their mirror, the GKE and the
-    # EKS one, and only from main (camunda/infra-core). A failed login fails only that mirror's step of the release, which
-    # tracks it in its failure issue.
+    # EKS one, and only from main (camunda/infra-core). A failed login fails only that mirror's step, tracked in its failure issue.
     - name: Authenticate to Google Cloud
       id: gar
       continue-on-error: true
@@ -135,70 +160,491 @@ jobs:
         echo "::add-mask::${password}"
         echo "password=${password}" >>"${GITHUB_OUTPUT}"
 
-    # Does nothing without a draft. Writes the failure report of each failed step, and the failure issue scopes of those that
-    # passed, for the failure issues step; a step cut by the timeout leaves its report.
-    - name: Publish the release
+    # Without a draft, only finds the release in progress. Writes the failure report of each failed step, and the failure issue
+    # scopes of those that passed; a step cut by the timeout leaves its report.
+    - name: Prepare the release
       id: release
       timeout-minutes: 30
       env:
-        GH_TOKEN: ${{ steps.app-token.outputs.token }} # gh, for the releases
+        GH_TOKEN: ${{ steps.app-token.outputs.token }} # the releases
         GITHUB_TOKEN: ${{ github.token }} # ghcr.io
         MIRROR_TOKEN_ECR: ${{ steps.ecr.outputs.password }}
         MIRROR_TOKEN_GAR: ${{ steps.gar.outputs.access_token }}
         REPOSITORY: ${{ github.repository }}
       run: |
-        node scripts/release.mjs --image "${IMAGE}" --repository "${REPOSITORY}" --out "${OUT}" \
-          --mirror gar=oauth2accesstoken@europe-west1-docker.pkg.dev/ci-30-162810/infra-tools/camunda/infra-tools \
-          --mirror ecr=AWS@463214588456.dkr.ecr.eu-central-1.amazonaws.com/camunda/infra-tools
+        read -ra mirrors <<<"${MIRRORS}"
+        node scripts/release.mjs prepare --image "${IMAGE}" --repository "${REPOSITORY}" --out "${OUT}/prepare" "${mirrors[@]/#/--mirror=}"
+
+    - name: Upload the failure reports
+      if: ${{ !cancelled() }}
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: release-prepare
+        path: |
+          ${{ env.OUT }}/prepare/reports
+          ${{ env.OUT }}/prepare/resolve.txt
+        if-no-files-found: ignore
+        retention-days: 7
+
+  # The pool infra-tools-signing, its provider (repository, ref, job_workflow_ref of this workflow, environment release-signing),
+  # the key ring and key infra-tools-index with roles/cloudkms.signer for that pool only, and the release-signing environment
+  # (deployments from main only) are created outside this repository (camunda/infra-core, repository settings): PLAN.md M4.
+  sign:
+    name: Sign the index
+    needs: prepare
+    if: needs.prepare.outputs.draft == 'true'
+    environment: release-signing
+    # The repository and the previous release's assets, read; the OIDC token for the signing pool. Nothing else: no npm ci (M1).
+    permissions:
+      contents: read
+      id-token: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+    - name: Checkout
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        fetch-depth: 0
+        persist-credentials: false
+
+    - name: Set up Node.js
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version-file: .tool-versions
+        package-manager-cache: false
+
+    # SIGNING_WIF_PROVIDER: projects/<number>/locations/global/workloadIdentityPools/infra-tools-signing/providers/<provider>.
+    # With SIGNING_SERVICE_ACCOUNT, the pool impersonates it for an access token; without, the federated token signs, the key
+    # granting roles/cloudkms.signer to the pool directly.
+    - name: Authenticate to the signing pool
+      id: auth
+      uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+      with:
+        workload_identity_provider: ${{ vars.SIGNING_WIF_PROVIDER }}
+        service_account: ${{ vars.SIGNING_SERVICE_ACCOUNT }}
+        token_format: ${{ vars.SIGNING_SERVICE_ACCOUNT != '' && 'access_token' || '' }}
+        create_credentials_file: false # only the token is used
+
+    # SIGNING_KEY_VERSIONS: the active key versions, space-separated, each
+    # projects/<project>/locations/<location>/keyRings/<ring>/cryptoKeys/<key>/cryptoKeyVersions/<n>, optionally followed by
+    # =<keyId> to take its public key from action/keys/<keyId>.pem instead of KMS. Two during a rotation: both sign (D14).
+    - name: Sign the index
+      env:
+        GITHUB_TOKEN: ${{ github.token }} # the previous release's assets
+        KMS_ACCESS_TOKEN: ${{ steps.auth.outputs.access_token || steps.auth.outputs.auth_token }}
+        KEY_VERSIONS: ${{ vars.SIGNING_KEY_VERSIONS }}
+        REPOSITORY: ${{ github.repository }}
+        RELEASE: ${{ needs.prepare.outputs.release }}
+        TARGET: ${{ needs.prepare.outputs.target }}
+        INDEX: ${{ needs.prepare.outputs.index }}
+      run: |
+        read -ra keys <<<"${KEY_VERSIONS}"
+        node scripts/sign.mjs --repository "${REPOSITORY}" --release "${RELEASE}" --target "${TARGET}" --expect "${INDEX}" \
+          --out "${OUT}/signed" "${keys[@]/#/--kms-key=}"
+
+    - name: Upload the signature
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: release-signature
+        path: ${{ env.OUT }}/signed
+        if-no-files-found: error
+        retention-days: 7
+
+    - name: Fail once (fail-at)
+      if: env.FAIL_AT == 'sign'
+      run: exit 1
+
+  attach:
+    name: Attach the signature
+    needs: [prepare, sign]
+    if: needs.prepare.outputs.draft == 'true'
+    permissions:
+      contents: read
+      id-token: write # Vault OIDC/JWT auth, and the OIDC login to the mirrors' clouds
+      packages: write # push the signature artifact to ghcr.io
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+    - name: Checkout
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        fetch-depth: 0
+        persist-credentials: false
+
+    - name: Import Secrets
+      id: vault-secrets
+      uses: hashicorp/vault-action@892a26828f195e65540a40b4768ae4571f51ebfc # v4.0.0
+      with:
+        url: ${{ secrets.VAULT_ADDR }}
+        method: jwt
+        role: ${{ secrets.VAULT_JWT_ROLE }}
+        path: ${{ secrets.VAULT_JWT_PATH }}
+        jwtGithubAudience: ${{ secrets.VAULT_JWT_AUDIENCE }}
+        exportEnv: false # we rely on step outputs, no need for environment variables
+        secrets: |
+          secret/data/products/infra/ci/infra-releases RELEASES_APP_ID;
+          secret/data/products/infra/ci/infra-releases RELEASES_APP_KEY;
+
+    - name: Generate a GitHub token
+      id: app-token
+      uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+      with:
+        app-id: ${{ steps.vault-secrets.outputs.RELEASES_APP_ID }}
+        private-key: ${{ steps.vault-secrets.outputs.RELEASES_APP_KEY }}
+        permission-contents: write # the draft's notes and assets
+        permission-workflows: write # update a draft whose target commit changes a workflow file and is no longer a branch head
+
+    - name: Set up Node.js
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version-file: .tool-versions
+        package-manager-cache: false
+
+    - name: Install dependencies
+      run: npm ci --ignore-scripts --prefix scripts
+
+    - name: Download the signature
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: release-signature
+        path: ${{ env.OUT }}/signed
+
+    - name: Authenticate to Google Cloud
+      id: gar
+      continue-on-error: true
+      uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+      with:
+        workload_identity_provider: projects/502682377344/locations/global/workloadIdentityPools/ci-gha-workload-pool/providers/gha-provider
+        service_account: infra-tools-mirror-sa@ci-30-162810.iam.gserviceaccount.com
+        token_format: access_token
+        create_credentials_file: false # only the access token is used
+
+    - name: Authenticate to AWS
+      id: aws
+      continue-on-error: true
+      uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+      with:
+        role-to-assume: arn:aws:iam::463214588456:role/infra-tools-mirror
+        role-session-name: infra-tools-release
+        aws-region: eu-central-1
+        output-credentials: true # for the ECR login step only
+        output-env-credentials: false
+
+    - name: Log in to ECR
+      id: ecr
+      if: steps.aws.outcome == 'success'
+      continue-on-error: true
+      env:
+        AWS_ACCESS_KEY_ID: ${{ steps.aws.outputs.aws-access-key-id }}
+        AWS_SECRET_ACCESS_KEY: ${{ steps.aws.outputs.aws-secret-access-key }}
+        AWS_SESSION_TOKEN: ${{ steps.aws.outputs.aws-session-token }}
+      run: |
+        password="$(aws ecr get-login-password --region eu-central-1)"
+        echo "::add-mask::${password}"
+        echo "password=${password}" >>"${GITHUB_OUTPUT}"
+
+    - name: Attach the signature
+      timeout-minutes: 10
+      env:
+        GH_TOKEN: ${{ steps.app-token.outputs.token }} # the draft
+        GITHUB_TOKEN: ${{ github.token }} # ghcr.io
+        MIRROR_TOKEN_ECR: ${{ steps.ecr.outputs.password }}
+        MIRROR_TOKEN_GAR: ${{ steps.gar.outputs.access_token }}
+        REPOSITORY: ${{ github.repository }}
+        RELEASE: ${{ needs.prepare.outputs.release }}
+      run: |
+        read -ra mirrors <<<"${MIRRORS}"
+        node scripts/release.mjs attach --image "${IMAGE}" --repository "${REPOSITORY}" --out "${OUT}/attach" "${mirrors[@]/#/--mirror=}" \
+          --release "${RELEASE}" --signed "${OUT}/signed"
+
+    - name: Upload the failure reports
+      if: ${{ !cancelled() }}
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: release-attach
+        path: |
+          ${{ env.OUT }}/attach/reports
+          ${{ env.OUT }}/attach/resolve.txt
+        if-no-files-found: ignore
+        retention-days: 7
+
+  # The action at the release's commit, as consumers will pin it, installs from the signed X.Y.Z-tools index before it is published.
+  smoke:
+    name: Smoke test
+    needs: [prepare, attach]
+    if: needs.prepare.outputs.draft == 'true'
+    permissions:
+      contents: read
+      packages: read # pull the index and the tool images
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+    - name: Checkout the release's commit
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        ref: ${{ needs.prepare.outputs.target }}
+        persist-credentials: false
+
+    # GitHub-hosted runners come with Node.js in the tool cache: remove it so the action installs its own.
+    - name: Empty the runner's Node.js tool cache
+      run: rm -rf "${RUNNER_TOOL_CACHE}/node"
+
+    - name: Install jq and node
+      id: install
+      uses: ./
+      with:
+        tools: jq
+        tool-cache: node
+        index: ${{ needs.prepare.outputs.release }}-tools
+
+    - name: Check jq and node
+      env:
+        VERSIONS: ${{ steps.install.outputs.versions }}
+      run: |
+        jq_path="$(command -v jq)"
+        if [[ "${jq_path}" != "${RUNNER_TOOL_CACHE}"/* ]]; then
+          echo "::error::jq is ${jq_path}, not the one the action installed in the tool cache"
+          exit 1
+        fi
+        jq --version
+        node="${RUNNER_TOOL_CACHE}/node/$(jq -er .node <<<"${VERSIONS}")/x64/bin/node"
+        "${node}" --version
+
+    - name: Fail once (fail-at)
+      if: env.FAIL_AT == 'smoke'
+      run: exit 1
+
+  publish:
+    name: Publish the release
+    needs: [prepare, sign, attach, smoke]
+    # Also without a draft (sign, attach and smoke skipped): the latest published release may still need latest or Pages.
+    if: ${{ !cancelled() && needs.prepare.result == 'success' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
+    permissions:
+      contents: read
+      id-token: write # Vault OIDC/JWT auth, and the OIDC login to the mirrors' clouds
+      packages: write # move latest on ghcr.io
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      pages: ${{ steps.release.outputs.pages }}
+    steps:
+    - name: Checkout
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        fetch-depth: 0
+        persist-credentials: false
+
+    - name: Import Secrets
+      id: vault-secrets
+      uses: hashicorp/vault-action@892a26828f195e65540a40b4768ae4571f51ebfc # v4.0.0
+      with:
+        url: ${{ secrets.VAULT_ADDR }}
+        method: jwt
+        role: ${{ secrets.VAULT_JWT_ROLE }}
+        path: ${{ secrets.VAULT_JWT_PATH }}
+        jwtGithubAudience: ${{ secrets.VAULT_JWT_AUDIENCE }}
+        exportEnv: false # we rely on step outputs, no need for environment variables
+        secrets: |
+          secret/data/products/infra/ci/infra-releases RELEASES_APP_ID;
+          secret/data/products/infra/ci/infra-releases RELEASES_APP_KEY;
+
+    # The tag that publishing a draft creates starts the workflows a job token's would not.
+    - name: Generate a GitHub token
+      id: app-token
+      uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+      with:
+        app-id: ${{ steps.vault-secrets.outputs.RELEASES_APP_ID }}
+        private-key: ${{ steps.vault-secrets.outputs.RELEASES_APP_KEY }}
+        permission-contents: write # the draft's publication; release commits on the release PR branch
+        permission-issues: write # release PR labels
+        permission-pull-requests: write # the release PR
+        permission-workflows: write # publish a draft whose target commit changes a workflow file and is no longer a branch head
+
+    - name: Set up Node.js
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version-file: .tool-versions
+        package-manager-cache: false
+
+    - name: Install dependencies
+      run: npm ci --ignore-scripts --prefix scripts
+
+    - name: Authenticate to Google Cloud
+      id: gar
+      continue-on-error: true
+      uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+      with:
+        workload_identity_provider: projects/502682377344/locations/global/workloadIdentityPools/ci-gha-workload-pool/providers/gha-provider
+        service_account: infra-tools-mirror-sa@ci-30-162810.iam.gserviceaccount.com
+        token_format: access_token
+        create_credentials_file: false # only the access token is used
+
+    - name: Authenticate to AWS
+      id: aws
+      continue-on-error: true
+      uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+      with:
+        role-to-assume: arn:aws:iam::463214588456:role/infra-tools-mirror
+        role-session-name: infra-tools-release
+        aws-region: eu-central-1
+        output-credentials: true # for the ECR login step only
+        output-env-credentials: false
+
+    - name: Log in to ECR
+      id: ecr
+      if: steps.aws.outcome == 'success'
+      continue-on-error: true
+      env:
+        AWS_ACCESS_KEY_ID: ${{ steps.aws.outputs.aws-access-key-id }}
+        AWS_SECRET_ACCESS_KEY: ${{ steps.aws.outputs.aws-secret-access-key }}
+        AWS_SESSION_TOKEN: ${{ steps.aws.outputs.aws-session-token }}
+      run: |
+        password="$(aws ecr get-login-password --region eu-central-1)"
+        echo "::add-mask::${password}"
+        echo "password=${password}" >>"${GITHUB_OUTPUT}"
+
+    - name: Publish the release
+      id: release
+      timeout-minutes: 10
+      env:
+        GH_TOKEN: ${{ steps.app-token.outputs.token }} # the releases
+        GITHUB_TOKEN: ${{ github.token }} # ghcr.io
+        MIRROR_TOKEN_ECR: ${{ steps.ecr.outputs.password }}
+        MIRROR_TOKEN_GAR: ${{ steps.gar.outputs.access_token }}
+        REPOSITORY: ${{ github.repository }}
+        RELEASE: ${{ needs.prepare.outputs.release }}
+        DRAFT: ${{ needs.prepare.outputs.draft }}
+      run: |
+        read -ra mirrors <<<"${MIRRORS}"
+        expected=()
+        if [[ -n "${RELEASE}" ]]; then expected+=(--release "${RELEASE}"); fi
+        if [[ "${DRAFT}" == true ]]; then expected+=(--draft); fi
+        node scripts/release.mjs publish --image "${IMAGE}" --repository "${REPOSITORY}" --out "${OUT}/publish" "${mirrors[@]/#/--mirror=}" \
+          "${expected[@]}" --pages-url "${PAGES_URL}"
+
+    - name: Upload the Renovate files
+      if: steps.release.outputs.pages == 'true'
+      uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+      with:
+        path: ${{ env.OUT }}/publish/pages
 
     # Only once every step passed: no draft is left, so the changelog starts at the latest release's tag.
     - name: Open or update the release PR
-      id: release-pr
       uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
       with:
         token: ${{ steps.app-token.outputs.token }}
         config-file: .github/config/release-please-config.json
         manifest-file: .github/config/.release-please-manifest.json
+        target-branch: ${{ github.ref_name }}
         skip-github-release: true
 
-    # A failed step outside the release steps is the setup run failure (ADR 0012): its report names the failed steps, whose
-    # logs are in the job log. A failure of the release step alone is reported by release.mjs.
-    - name: Report a failure outside the release steps
-      if: failure() && steps.checkout.outcome == 'success'
-      env:
-        SECRETS: ${{ steps.vault-secrets.outcome }}
-        TOKEN: ${{ steps.app-token.outcome }}
-        DRAFT: ${{ steps.draft.outcome }}
-        NODE: ${{ steps.node.outcome }}
-        DEPENDENCIES: ${{ steps.dependencies.outcome }}
-        RELEASE_PR: ${{ steps.release-pr.outcome }}
-      run: |
-        declare -A names=([SECRETS]="Import Secrets" [TOKEN]="Generate a GitHub token" [DRAFT]="Create the draft release"
-          [NODE]="Set up Node.js" [DEPENDENCIES]="Install dependencies" [RELEASE_PR]="Open or update the release PR")
-        failed=()
-        for var in SECRETS TOKEN DRAFT NODE DEPENDENCIES RELEASE_PR; do
-          if [[ "${!var}" == failure ]]; then failed+=("${names[${var}]}"); fi
-        done
-        if [[ ${#failed[@]} -eq 0 ]]; then exit 0; fi
-        mkdir -p "${OUT}"
-        list="$(printf '%s, ' "${failed[@]}")"
-        echo "Failed steps: ${list%, }. See their logs in the job log of the run." >"${OUT}/setup.log"
-        node scripts/run-failure.mjs release setup --log "${OUT}/setup.log" --out "${OUT}/reports/release-setup.json"
+    - name: Upload the failure reports
+      if: ${{ !cancelled() }}
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: release-publish
+        path: |
+          ${{ env.OUT }}/publish/reports
+          ${{ env.OUT }}/publish/resolve.txt
+        if-no-files-found: ignore
+        retention-days: 7
 
-    # Also after a failed step, whose failures it tracks; the release step writes nothing when it did not run. The setup failure
-    # issue closes once a run reaches the release step without a setup failure.
+  # The Renovate files (D16): a public Pages site of the repository, read by consumers' Renovate.
+  pages:
+    name: Deploy the Renovate files
+    needs: publish
+    if: needs.publish.outputs.pages == 'true'
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    permissions:
+      pages: write # deploy the site
+      id-token: write # the deployment's OIDC token
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+    - name: Deploy the Renovate files
+      id: deploy
+      uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+
+    - name: Fail once (fail-at)
+      if: env.FAIL_AT == 'pages'
+      run: exit 1
+
+  # Also after a failed job, whose failures it tracks. A job that failed without a report of its own failed outside its release
+  # steps: its setup, or the sign, smoke and pages jobs, which run no release.mjs.
+  failure-issues:
+    name: Failure issues
+    needs: [prepare, sign, attach, smoke, publish, pages]
+    if: ${{ !cancelled() && needs.prepare.result != 'skipped' }}
+    permissions:
+      contents: read
+      id-token: write # Vault OIDC/JWT auth
+      issues: write # open, update and close the failure issues
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+    - name: Checkout
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+
+    - name: Import Secrets
+      id: vault-secrets
+      uses: hashicorp/vault-action@892a26828f195e65540a40b4768ae4571f51ebfc # v4.0.0
+      with:
+        url: ${{ secrets.VAULT_ADDR }}
+        method: jwt
+        role: ${{ secrets.VAULT_JWT_ROLE }}
+        path: ${{ secrets.VAULT_JWT_PATH }}
+        jwtGithubAudience: ${{ secrets.VAULT_JWT_AUDIENCE }}
+        exportEnv: false # we rely on step outputs, no need for environment variables
+        secrets: |
+          secret/data/products/infra/ci/infra-core SLACK_WEBHOOK_INFRA_ALERTS;
+
+    - name: Set up Node.js
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version-file: .tool-versions
+        package-manager-cache: false
+
+    - name: Install dependencies
+      run: npm ci --ignore-scripts --prefix scripts
+
+    - name: Download the failure reports
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        pattern: release-*
+        path: ${{ env.OUT }}/jobs
+
     - name: Open, update and close the failure issues
-      if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
       env:
         GH_TOKEN: ${{ github.token }}
         SLACK_WEBHOOK_INFRA_ALERTS: ${{ steps.vault-secrets.outputs.SLACK_WEBHOOK_INFRA_ALERTS }}
         REPOSITORY: ${{ github.repository }}
         RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        RELEASE: ${{ steps.release.outcome }}
+        NEEDS: ${{ toJSON(needs) }}
+        RELEASE: ${{ needs.prepare.outputs.release }}
       run: |
+        reports="${OUT}/reports"
+        mkdir -p "${reports}"
         resolve=()
-        if [[ -f "${OUT}/resolve.txt" ]]; then
-          while read -r scope; do resolve+=(--resolve "${scope}"); done <"${OUT}/resolve.txt"
-        fi
-        if [[ "${RELEASE}" != skipped && ! -f "${OUT}/reports/release-setup.json" ]]; then resolve+=(--resolve release/setup); fi
-        node scripts/failure-issues.mjs --repository "${REPOSITORY}" --run-url "${RUN_URL}" --failures "${OUT}/reports" "${resolve[@]}"
+        setup=passed
+        while read -r job result; do
+          dir="${OUT}/jobs/release-${job}"
+          found=false
+          if compgen -G "${dir}/reports/*.json" >/dev/null; then cp "${dir}"/reports/*.json "${reports}/"; found=true; fi
+          if [[ -f "${dir}/resolve.txt" ]]; then
+            while read -r scope; do resolve+=(--resolve "${scope}"); done <"${dir}/resolve.txt"
+          fi
+          case "${job}" in prepare | attach | publish) step=setup ;; *) step="${job}" ;; esac
+          if [[ "${result}" == failure && "${found}" == false ]]; then
+            [[ "${step}" == setup ]] && setup=failed
+            node scripts/release.mjs report "${step}" --release "${RELEASE}" --out "${reports}/release-${step}-${job}.json" \
+              --error "The ${job} job failed$([[ "${step}" == setup ]] && echo ' outside its release steps'): see its log in the run."
+          elif [[ "${result}" == success && "${step}" != setup ]]; then
+            resolve+=(--resolve "release/${step}")
+          fi
+        done < <(jq -r 'to_entries[] | "\(.key) \(.value.result)"' <<<"${NEEDS}")
+        if [[ "${setup}" == passed ]]; then resolve+=(--resolve release/setup); fi
+        node scripts/failure-issues.mjs --repository "${REPOSITORY}" --run-url "${RUN_URL}" --failures "${reports}" "${resolve[@]}"
