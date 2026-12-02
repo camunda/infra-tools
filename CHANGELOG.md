@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.8.2](https://github.com/camunda/infra-tools/compare/1.8.1...1.8.2) (2026-12-02)
+
+
+### Documentation
+
+* **plan:** record the release test results ([d0e4414](https://github.com/camunda/infra-tools/commit/d0e44143fc1ee34412625ec14286ef6c9d4fba65))
+
 ## [1.8.1](https://github.com/camunda/infra-tools/compare/1.8.0...1.8.1) (2026-12-02)
 
 
