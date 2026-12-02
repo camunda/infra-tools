@@ -1,6 +1,7 @@
 // Tool definitions (tools/<tool>/tool.json): three blocks, source (Renovate lookup, passed as-is), publish (version
 // lines) and install (tool cache layout), plus setup for tool-cache tools (their setup-* action, for the usage snippet of
-// their tool releases) and test (the apt packages its test needs). Blocks with only defaults can be left out.
+// their tool releases), test (the apt packages its test needs) and removed (versions never built and left out of the next
+// release, with the reason). Blocks with only defaults can be left out.
 import { compareVersions, inLine } from './versions.mjs';
 
 const OPTIONS = {
@@ -9,12 +10,14 @@ const OPTIONS = {
   install: ['cacheFolder', 'archFolders', 'addToPath'],
   setup: ['action', 'versionInput', 'with'],
   test: ['packages'],
+  removed: ['versions', 'reason'],
 };
 
 const DEFAULTS = {
   publish: { minAge: '1 day' },
   install: { archFolders: { amd64: 'x64', arm64: 'arm64' }, addToPath: null },
   test: { packages: [] },
+  removed: { versions: [], reason: null },
 };
 
 // Parses and validates a tool definition; throws with the file and option at fault.
@@ -36,6 +39,7 @@ export function parseToolDefinition(name, json) {
     install: { cacheFolder: name, ...DEFAULTS.install, ...json.install },
     ...(json.setup && { setup: { with: {}, ...json.setup } }),
     test: { ...DEFAULTS.test, ...json.test },
+    removed: { ...DEFAULTS.removed, ...json.removed },
   };
   if (!tool.source.datasource) fail('missing source.datasource');
   if (!tool.publish.lines || !Object.keys(tool.publish.lines).length) fail('missing publish.lines');
@@ -53,6 +57,12 @@ export function parseToolDefinition(name, json) {
   // Debian package names only: the test stage passes them to apt-get install unquoted.
   const { packages } = tool.test;
   if (!Array.isArray(packages) || packages.some((p) => typeof p !== 'string' || !/^[a-z0-9][a-z0-9+.-]+$/.test(p))) fail('test.packages is a list of apt package names');
+  // Removing a version is a reviewed decision, not a closed issue (ADR 0012): the tool definition says why. A removed version
+  // can be in no line: deleting a line does not remove its versions.
+  const { versions, reason } = tool.removed;
+  if (!isVersionList(versions) || new Set(versions).size !== versions.length) fail('removed.versions is a list of distinct versions');
+  if (reason !== null && typeof reason !== 'string') fail('removed.reason is a string');
+  if (versions.length && !reason) fail('removed.versions needs removed.reason, why they are never published (ADR 0012)');
   validateLines(tool, fail);
   return tool;
 }
@@ -71,7 +81,7 @@ export const archFolder = (tool, platform) => tool.install.archFolders[archOf(pl
 
 const ANY = '*';
 
-const LINE_OPTIONS = ['from', 'versions', 'ignoredVersions', 'revisions', 'retired', 'minAge', 'reason'];
+const LINE_OPTIONS = ['from', 'versions', 'revisions', 'minAge', 'reason'];
 
 const explicitKeys = (tool) => Object.keys(tool.publish.lines).filter((key) => key !== ANY);
 
@@ -86,11 +96,6 @@ export function lineFor(tool, version) {
 
 export const revisionOf = (tool, version) => lineFor(tool, version)?.revisions?.[version] ?? 1;
 
-export function isRetired(tool, version) {
-  const line = lineFor(tool, version);
-  return Boolean(line && (line.retired === 'all' || line.retired?.includes(version)));
-}
-
 const isVersionList = (value) => Array.isArray(value) && value.every((v) => typeof v === 'string');
 
 function validateLines(tool, fail) {
@@ -102,25 +107,14 @@ function validateLines(tool, fail) {
     for (const option of Object.keys(line)) {
       if (!LINE_OPTIONS.includes(option)) lineFail(`unknown option ${option}`);
     }
-    // A line without these keeps nothing: reason documents, ignoredVersions only matters next to from.
-    if (key !== ANY && !['from', 'versions', 'revisions', 'retired'].some((o) => line[o] !== undefined)) lineFail('empty line; delete it, or set from, versions, revisions or retired');
+    // A line without these keeps nothing: reason documents, minAge only matters next to from.
+    if (key !== ANY && !['from', 'versions', 'revisions'].some((o) => line[o] !== undefined)) lineFail('empty line; delete it, or set from, versions or revisions');
     // JSON numbers would lose precision silently ("from": 1.10 is 1.1).
     if (line.from !== undefined && typeof line.from !== 'string') lineFail('from is a version string');
     if (line.reason !== undefined && typeof line.reason !== 'string') lineFail('reason is a string');
     if (line.minAge !== undefined && typeof line.minAge !== 'string') lineFail('minAge is a duration string (e.g. "1 day")');
     if (line.minAge !== undefined) checkDuration(lineFail, 'minAge', line.minAge);
-    if (line.retired === 'all') {
-      if (key === ANY) lineFail('"retired": "all" is not allowed on "*"; give its versions a line first');
-      const others = Object.keys(line).filter((o) => !['retired', 'reason'].includes(o));
-      if (others.length) lineFail(`"retired": "all" excludes ${others.join(', ')}`);
-      continue;
-    }
-    if (line.retired !== undefined && !isVersionList(line.retired)) lineFail('retired is a list of versions or "all"');
-    for (const option of ['versions', 'ignoredVersions']) {
-      if (line[option] !== undefined && !isVersionList(line[option])) lineFail(`${option} is a list of versions`);
-    }
-    // Ignoring a version is a reviewed decision, not a closed issue (ADR 0012): the line says why.
-    if (line.ignoredVersions?.length && !line.reason) lineFail('ignoredVersions needs the reason of the line, why they are never published (ADR 0012)');
+    if (line.versions !== undefined && !isVersionList(line.versions)) lineFail('versions is a list of versions');
     const revisions = Object.entries(line.revisions ?? {});
     if (revisions.some(([, r]) => !Number.isInteger(r) || r < 1)) lineFail('revisions maps a version to a revision number from 1');
     if (key === ANY) {
@@ -128,10 +122,7 @@ function validateLines(tool, fail) {
       if (line.versions) lineFail('"*" cannot have versions; pin them in their own line');
     }
     if (line.from !== undefined && key !== ANY && !inLine(line.from, key)) lineFail(`from ${line.from} is not in line ${key}`);
-    const named = [
-      ...['versions', 'ignoredVersions', 'retired'].flatMap((option) => (line[option] ?? []).map((version) => [option, version])),
-      ...revisions.map(([version]) => ['revisions', version]),
-    ];
+    const named = [...(line.versions ?? []).map((version) => ['versions', version]), ...revisions.map(([version]) => ['revisions', version])];
     for (const [option, version] of named) {
       if (!owns(key, version)) lineFail(`${option} ${version} is not in line ${key}`);
     }
