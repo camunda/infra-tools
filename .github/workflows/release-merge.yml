@@ -46,7 +46,8 @@ jobs:
         permission-contents: write # the squash merge GitHub makes on auto-merge
         permission-pull-requests: write # enable auto-merge on the release PR
 
-    # A release PR labelled no-merge is left alone. One an earlier run already set to auto-merge, and still open, fails the run,
+    # The release PR of the run's branch (main; refactor-architecture on a manual run during its release tests, PLAN.md R1). A
+    # release PR labelled no-merge is left alone. One an earlier run already set to auto-merge, and still open, fails the run,
     # naming it, unless its required checks are still running (gh pr checks exits 8 while one is pending, 1 when one fails). The
     # checks are read with the job's token: the App's has no Checks permission.
     - name: Enable auto-merge on the release PR
@@ -54,8 +55,9 @@ jobs:
         GH_TOKEN: ${{ steps.app-token.outputs.token }}
         GH_REPO: ${{ github.repository }}
         CHECKS_TOKEN: ${{ github.token }}
+        BASE: ${{ github.ref_name }}
       run: |
-        PR=$(gh pr list --label "autorelease: pending" --json number,labels --jq '
+        PR=$(gh pr list --base "$BASE" --label "autorelease: pending" --json number,labels --jq '
           [.[] | select(.labels | map(.name) | index("no-merge") | not)] | first | .number')
 
         if [ -z "$PR" ] || [ "$PR" = "null" ]; then
