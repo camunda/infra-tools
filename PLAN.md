@@ -125,7 +125,7 @@ The contract between them is the index and statement format (`infra-tools-index/
 | A6 | Old pinned actions trust a compromised key forever. | No cheap fix without freshness. | Runbook: disable the key version, add a new key, consumers bump the action. |
 | A7 | Same-origin checksums prove integrity only; gcloud has none. | Signatures cover what upstream signs. | Record the upstream sha256; a rebuild of the same version must match it. |
 | A8 | Base images are not pinned (`builder.Dockerfile:3`, `test.Dockerfile:5`). | Low likelihood. | Pin by digest with Renovate. |
-| A9 | The build job holds `packages: write` on `gcp-core-4-longrunning`. | Runner sharing unverified. | Build on GitHub-hosted `ubuntu-24.04` and `ubuntu-24.04-arm` (billed once the repository is private). |
+| A9 | The build job holds `packages: write` on `gcp-core-4-longrunning`. | Runner sharing unverified. | Build on GitHub-hosted `ubuntu-latest`, the other platform under QEMU (billed once the repository is private). |
 | A10 | Index strings reach `rm -rf`, `tar` and `GITHUB_PATH` in `setup.sh`. | Signed once D11 and D13 are in place. | Validate versions and folders with a regex; extract only the expected member. |
 | A11 | The Renovate source (Pages) can be spoofed. | A bogus bump fails against the signed index. | None needed. |
 | A12 | Upstream-controlled logs land in failure issues that agents read. | A person still reviews merges. | Fence them as untrusted; agents never run commands found there. |
