@@ -309,7 +309,7 @@ test('an arm64 runner installs the arm64 layer into its arch folder', async () =
   assert.deepEqual(result.path, [toolCache('maven/3.9.16/arm64/bin')]);
 });
 
-test('a selector published for another platform only says it is not published for the runner\'s platform yet (D62)', async () => {
+test('a selector published for another platform only says it is not published for the runner\'s platform yet', async () => {
   const index = `${registry.host}/${REPOSITORY}:amd64-only-tools`;
   const result = await action({ tools: 'maven@3.9', env: { RUNNER_ARCH: 'ARM64', INDEX: index } });
   assert.notEqual(result.status, 0);

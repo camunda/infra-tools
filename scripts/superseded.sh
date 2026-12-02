@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Usage: scripts/superseded.sh
-# Superseded-run guard of the reconciler (spec §5.3), at the start of each job of reconcile.yml: a run whose commit
+# Superseded-run guard of the reconciler, at the start of each job of reconcile.yml: a run whose commit
 # (GITHUB_SHA) no longer matches the tip of main, published/ aside, is superseded and publishes nothing; the run on the tip
 # does. Record commits only change published/ and start no run, so they supersede none. Fetches both commits at depth 1:
 # works in a depth-1 checkout of either. Writes superseded=true or false to GITHUB_OUTPUT, and one line to

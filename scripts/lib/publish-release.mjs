@@ -1,4 +1,4 @@
-// Publishes the release (spec §5.5, ADR 0013, D64): the one draft X.Y.Z release-please created, without its tag, published by
+// Publishes the release (ADR 0013): the one draft X.Y.Z release-please created, without its tag, published by
 // steps that each check their own end state and do nothing once it is reached, so a run repeated after any failure completes
 // it. A failed step stops the release, which stays a draft, and is reported for its failure issue (ADR 0012).
 import { duration } from './log.mjs';
@@ -11,7 +11,7 @@ import { parseToolDefinition } from './tool-definition.mjs';
 // Runs the release steps, in order:
 // - drafts: the releases listed, and the draft to publish (lib/release.mjs draftRelease), nothing more to do without one;
 // - index: its X.Y.Z-tools index pushed to registry, built from the tool definitions and the catalog at the draft's target;
-// - mirror.<name>: the index copied to each mirror, digests checked (D65);
+// - mirror.<name>: the index copied to each mirror, digests checked;
 // - notes: the Added / Replaced / Retired tables in its notes, and tools.json attached;
 // - undraft: the draft published as the latest release, which creates its tag.
 // registry: the Registry of the tool images and the indexes (ghcr.io). mirrors: [{ name, registry }], or { name, error } for a

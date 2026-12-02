@@ -1,4 +1,4 @@
-// Release indexes (spec §5.5), one command each:
+// Release indexes, one command each:
 //
 // node index.mjs latest-index --image <registry>/<repository> --repository <owner>/<name>
 //   Prints the index the action tests install from: the latest published release's (lib/release.mjs latestReleaseVersion).

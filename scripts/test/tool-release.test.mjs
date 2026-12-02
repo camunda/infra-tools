@@ -96,7 +96,7 @@ test('a tool release is tagged on the build commit its tool image carries; a too
   });
 });
 
-test('a tool release lists the platforms its tool image holds (D62)', () => {
+test('a tool release lists the platforms its tool image holds', () => {
   const { body } = toolRelease({
     tool: maven,
     recorded: { tool: 'maven', version: '3.9.16', line: '3.9', revision: 1, tag: 'maven-3.9.16-r1', upstream: null },

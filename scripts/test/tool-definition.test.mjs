@@ -43,7 +43,7 @@ test('install options are checked', () => {
   rejects({ source, publish: { lines, minAge: 1 } }, 'tools/jq/tool.json: publish.minAge is a duration string (e.g. "1 day")');
 });
 
-test('a tool-cache tool names its setup-* action and version input for the usage snippet; a plain tool has none (D53)', () => {
+test('a tool-cache tool names its setup-* action and version input for the usage snippet; a plain tool has none', () => {
   const setup = { action: 'actions/setup-java', versionInput: 'java-version', with: { distribution: 'temurin' } };
   const java = parseToolDefinition('java', { source: { datasource: 'java-version' }, publish: { lines: { 21: { from: '21.0.12' } } }, setup });
   assert.deepEqual(java.setup, setup);
@@ -71,7 +71,7 @@ test('a tool lists the apt packages its test needs on top of the Ubuntu image', 
   rejects({ source, publish: { lines }, test: { script: 'test.sh' } }, 'tools/jq/tool.json: unknown option test.script');
 });
 
-test('version lines are validated (D41)', () => {
+test('version lines are validated', () => {
   const java = (lines) => parseToolDefinition('java', { source: { datasource: 'java-version' }, publish: { lines } });
   const bad = (lines, message) => assert.throws(() => java(lines), { message: `tools/java/tool.json: ${message}` });
   bad({ '21.x': { from: '21.0.1' } }, 'publish.lines.21.x: a line is a major ("21"), a minor ("1.25") or "*"');

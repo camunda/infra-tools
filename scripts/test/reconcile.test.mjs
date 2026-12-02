@@ -115,7 +115,7 @@ test('a catalog version whose tag is gone fails the run instead of being publish
   await assert.rejects(checkCatalogTags({ catalogs, tagExists: async () => { throw new Error('HEAD ghcr.io: HTTP 503'); } }), { message: 'HEAD ghcr.io: HTTP 503' });
 });
 
-test('a revision that adds platforms publishes them; a version upstream lacks a platform for is recorded with its platforms (D62)', async () => {
+test('a revision that adds platforms publishes them; a version upstream lacks a platform for is recorded with its platforms', async () => {
   const catalogs = { node: [{ ...catalogEntry(node, '26.11.2', 1, '26'), platforms: ['linux/amd64'] }], maven: [] };
   const all = ['linux/amd64', 'linux/arm64'];
   const plans = {
@@ -139,7 +139,7 @@ test('a revision that adds platforms publishes them; a version upstream lacks a 
   ]);
 });
 
-test('a platform upstream lacks for 7 days or more after the release, or with no release date, is reported (D62)', () => {
+test('a platform upstream lacks for 7 days or more after the release, or with no release date, is reported', () => {
   const day = 24 * 60 * 60 * 1000;
   const at = Date.parse(now);
   const plans = {

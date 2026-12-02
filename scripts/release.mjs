@@ -1,6 +1,6 @@
 // Usage: node release.mjs --image <registry>/<repository> --repository <owner>/<name> [--mirror <name>=<user>@<registry>/<repository>]...
 //        [--out <dir>]
-// The release (spec §5.5, ADR 0013, D64): publishes the draft release release-please created (lib/publish-release.mjs), its
+// The release (ADR 0013): publishes the draft release release-please created (lib/publish-release.mjs), its
 // index pushed to --image and copied to each --mirror, logged in as <user> with the token in MIRROR_TOKEN_<NAME>
 // (MIRROR_TOKEN_GAR for gar; a registry that asks for Basic auth, such as ECR, gets <user>:<token> on every request). Does
 // nothing without a draft. Writes to --out (default build/out/release), for failure-issues.mjs, the failure report of each step

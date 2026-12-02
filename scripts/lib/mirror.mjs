@@ -1,7 +1,7 @@
 // Copies a release index, with its manifests and layers, from the source registry to a mirror, same digests (ADR 0007).
 import { duration, size } from './log.mjs';
 
-// Copies the index at tag to the mirror before its release is published (D65): true once copied, false when the mirror holds it
+// Copies the index at tag to the mirror before its release is published: true once copied, false when the mirror holds it
 // with the same digest. A mirror tag pointing to other content, such as the earlier index of a retargeted draft, is replaced by
 // the source's: nothing reads a release's index before its release is published, and the source registry is the reference
 // (ADR 0007). The tag goes last, so an interrupted copy leaves the tag as it was and is redone. log: called with each line of

@@ -86,7 +86,7 @@ const indexEntry = (tool, version, revision, platform, digest, line = '*') => ({
 });
 const both = (tool, version, revision, digest, line) => ['linux/amd64', 'linux/arm64'].map((p) => indexEntry(tool, version, revision, p, `${digest}-${p}`, line));
 
-test('release notes list added, replaced and retired versions once per version, with tool release links (D20)', () => {
+test('release notes list added, replaced and retired versions once per version, with tool release links', () => {
   const before = [...both('node', '24.19.0', 1, 'a', '24'), ...both('node', '26.11.1', 1, 'b', '26'), ...both('maven', '3.9.16', 1, 'm')];
   const after = [...both('node', '26.11.1', 2, 'c', '26'), ...both('node', '26.11.2', 1, 'd', '26'), ...both('maven', '3.9.16', 1, 'm')];
   assert.equal(releaseNotes({ version: '0.2.0', previousVersion: '0.1.0', repository: 'camunda/infra-tools', before, after }), [
@@ -197,7 +197,7 @@ test('the release notes get the tool tables after the changelog of release-pleas
   assert.equal(releaseBody(null, notes), `<!-- infra-tools: tools -->\n## Tools\n\n${notes}`);
 });
 
-test('a catalog version upstream lacks a platform for is indexed on its platforms only (D62)', () => {
+test('a catalog version upstream lacks a platform for is indexed on its platforms only', () => {
   const entries = buildIndex({
     tools: [maven],
     catalogs: { maven: [catalogEntry(maven, '3.9.16', 1, { platforms: ['linux/amd64'] })] },

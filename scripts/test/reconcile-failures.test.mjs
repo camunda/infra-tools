@@ -46,7 +46,7 @@ test('the tool failure issues a run closes are those of every tool and major who
   assert.deepEqual(check({ failures: builds.map((b) => failure('java', b.version)) }).resolve, ['tool/java', 'tool/node']);
 });
 
-test('the completeness check finds the versions this run built that are neither published nor failed (R17)', () => {
+test('the completeness check finds the versions this run built that are neither published nor failed', () => {
   const failures = [failure('java', '21.0.13+5'), failure('java', '21.0.14+7')];
   assert.deepEqual(check({ failures }).gaps, ['java 25.0.2+4 (new)']);
   // java 27.0.1+2, planned since the run's plan, is the next run's.

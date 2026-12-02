@@ -1,5 +1,5 @@
 // Usage: node publish.mjs --image <registry>/<repository> --repository <owner>/<name> [--out <dir>]
-// Reconciler tool releases (spec §5.3, step 3; §5.5): creates the tool release of every tool version in <out>/unreleased.json
+// Reconciler tool releases: creates the tool release of every tool version in <out>/unreleased.json
 // (record.mjs; default build/out/reconcile), tagged on the build commit its tool image carries (lib/tool-release.mjs). A tool
 // image without one fails the run before its record commit. A tool release that exists is left as it is. Uses gh and its token
 // (GH_TOKEN or GITHUB_TOKEN).

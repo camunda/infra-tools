@@ -1,4 +1,4 @@
-// Pull request checks (spec §5.4): what a PR changing tools or their build would publish, before it is merged.
+// Pull request checks: what a PR changing tools or their build would publish, before it is merged.
 import { mergeCatalog } from './catalog.mjs';
 import { highestRevision, planTool } from './plan.mjs';
 import { buildIndex, releaseNotes } from './release.mjs';
@@ -24,7 +24,7 @@ function imageFiles(tool, files, base) {
 }
 
 // Manual revisions the PR sets (added or changed in a line's revisions) that are not above the highest published revision of
-// their version (D62): published tool images never change, so it would build nothing; the reconciler can have raised the
+// their version: published tool images never change, so it would build nothing; the reconciler can have raised the
 // revision itself when it added a platform, which tool.json does not show. tags: the published tags of the registry.
 function staleRevisions(tool, base, tags) {
   const revisions = (t) => Object.assign({}, ...Object.values(t?.publish.lines ?? {}).map((line) => line.revisions ?? {}));

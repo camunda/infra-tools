@@ -1,6 +1,6 @@
-# Build and test of one tool version (scripts/build.mjs sets the variables from the tool definition, spec §5.2).
+# Build and test of one tool version (scripts/build.mjs sets the variables from the tool definition).
 # `tool` writes the FROM scratch tool image to the OCI layout LAYOUT; `test` runs the tool's test.sh on each platform of PLATFORMS
-# (every platform, or those a new revision adds, D62) and every Ubuntu release of UBUNTU_RELEASES against that layout, which
+# (every platform, or those a new revision adds) and every Ubuntu release of UBUNTU_RELEASES against that layout, which
 # scripts/build.mjs then pushes as it is.
 variable "TOOL" {}
 variable "VERSION" {}
@@ -16,7 +16,7 @@ variable "PLATFORMS" {
   default = "linux/amd64,linux/arm64"
 }
 
-# Every Ubuntu release our runners use (D58): add one when runners offer it, drop one when no runner set uses it.
+# Every Ubuntu release our runners use: add one when runners offer it, drop one when no runner set uses it.
 variable "UBUNTU_RELEASES" {
   default = "24.04,26.04"
 }

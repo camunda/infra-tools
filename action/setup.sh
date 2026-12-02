@@ -46,7 +46,7 @@ if [[ -z "${INDEX:-}" ]]; then
 fi
 
 # Highest version among the arguments that matches a selector's version prefix: equal, or followed by `.`, `+` or `-`
-# (`+` is written `-` in tool cache folders). Ordered by every number, build metadata included (D23).
+# (`+` is written `-` in tool cache folders). Ordered by every number, build metadata included.
 highest() {
   local want="${1//+/-}"
   shift
@@ -236,7 +236,7 @@ wrapper_hash() {
 }
 
 # Links Maven into the folder ./mvnw runs it from, $MAVEN_USER_HOME/wrapper/dists/apache-maven-<version>/<hash>, when the
-# repository's .mvn/wrapper asks for the same version (D32); ./mvnw then does not download it. Only the script-only ./mvnw of
+# repository's .mvn/wrapper asks for the same version; ./mvnw then does not download it. Only the script-only ./mvnw of
 # Maven Wrapper 3.3+ uses that folder, and MVNW_REPOURL is not honoured (./mvnw hashes the rewritten URL): ./mvnw then
 # downloads Maven.
 link_wrapper() {
@@ -259,7 +259,7 @@ link_wrapper() {
 
 # mode: validate checks the selectors of the tools and tool-cache inputs of every infra-tools step in the repository's
 # Fails for a selector matching no version of this runner's platform. A version is published as soon as one platform has it
-# upstream (D62): when another platform of the index has a match, says the version is not published for this platform yet.
+# upstream: when another platform of the index has a match, says the version is not published for this platform yet.
 no_match() {
   local selector="$1" tool="$2" want="$3" platform others=""
   for platform in "${platforms[@]}"; do
@@ -361,7 +361,7 @@ for entry in "${listed[@]}"; do
   hit="$(highest "${want[${selector}]}" "${present[@]}")"
   if [[ -n "${hit}" ]]; then
     home["${selector}"]="${tool_cache}/${folder[${selector}]}/${hit}/${arch_folder[${selector}]}"
-    # Folders write `+` as `-`; the first `-` is the build metadata one, since prereleases are never published (D41).
+    # Folders write `+` as `-`; the first `-` is the build metadata one, since prereleases are never published.
     version["${selector}"]="${hit/-/+}"
     detail["${selector}"]=cached
   else

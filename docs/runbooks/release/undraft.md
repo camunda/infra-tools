@@ -2,7 +2,7 @@
 
 ## Likely causes
 
-- The infra-releases App token lacks `workflows: write` (`HTTP 403`, `refusing to allow a GitHub App to create or update workflow`): the draft's target changes a workflow file and is no longer a branch head (D64). Check the App's installation permissions.
+- The infra-releases App token lacks `workflows: write` (`HTTP 403`, `refusing to allow a GitHub App to create or update workflow`): the draft's target changes a workflow file and is no longer a branch head. Check the App's installation permissions.
 - The tag exists already (`HTTP 422`, `already_exists`): a tag `<release>` was pushed by hand, on another commit than the draft's target. Delete the tag if it was a mistake, or retarget the draft.
 - The GitHub API kept failing past the retries (`HTTP 5xx`, `HTTP 429`): check [githubstatus.com](https://www.githubstatus.com); the next run publishes the draft.
 

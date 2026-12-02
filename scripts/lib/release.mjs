@@ -1,5 +1,5 @@
-// Release (spec §5.5): its index (D3), every tool version per platform with its layer and tool cache layout, and its
-// release notes (D20).
+// Release: its index, every tool version per platform with its layer and tool cache layout, and its
+// release notes.
 import { archOf, isRetired, PLATFORMS } from './tool-definition.mjs';
 import { compareVersions } from './versions.mjs';
 
@@ -15,7 +15,7 @@ export function latestReleaseVersion(release) {
   return release.tag_name;
 }
 
-// The release to publish (ADR 0013, D64): the one draft release-please created, null when every release is published. Tool
+// The release to publish (ADR 0013): the one draft release-please created, null when every release is published. Tool
 // releases are never drafts. A second draft, or a draft whose tag name is not X.Y.Z, throws instead of being skipped: GitHub
 // resets the tag name of a draft updated without it to untagged-<hash>, and publishing that draft would create that tag.
 // releases: GitHub releases ({ id, name, tag_name, target_commitish, draft }). repository: owner/name, for the command.
@@ -54,9 +54,9 @@ const versionKey = (e) => `${e.tool}|${e.version}`;
 const keyOf = (e) => `${e.platform}|${versionKey(e)}`;
 
 // Index = previous index + catalog entries − retired versions. layers maps each catalog tag to its layer per platform
-// ({ 'linux/amd64': { digest, size, mediaType } }): a tool image holds the platforms upstream had when it was built (D62).
+// ({ 'linux/amd64': { digest, size, mediaType } }): a tool image holds the platforms upstream had when it was built.
 // Throws when a catalog version lost its tag or a layer of its platforms, or when a layer changed without a higher revision
-// (published tool images never change, R7).
+// (published tool images never change).
 export function buildIndex({ tools, catalogs, previousIndex, layers }) {
   const merged = new Map(previousIndex.map((e) => [keyOf(e), e]));
   const retired = new Set();
@@ -134,7 +134,7 @@ function diffIndex(before, after) {
 }
 
 // Release notes of release `version` (none: the next release, previewed on PRs): the Added / Replaced / Retired tables against
-// the previous index (D20).
+// the previous index.
 export function releaseNotes({ version, previousVersion, repository, before, after }) {
   const changes = diffIndex(before, after);
   const link = (i) => `[${i.tag}](https://github.com/${repository}/releases/tag/${i.tag})`;

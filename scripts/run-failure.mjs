@@ -1,7 +1,7 @@
 // Usage: node run-failure.mjs reconcile <step> --out <file> [--log <file>] [--subject <name>]
 //        node run-failure.mjs release setup --out <file> --log <file>
-// Run failure report of a reconciler step that failed (plan, push, record or completeness; spec §5.3, ADR 0012), or of a step of
-// the release job outside the release steps (setup; spec §5.5), written to --out as JSON for failure-issues.mjs, from the end
+// Run failure report of a reconciler step that failed (plan, push, record or completeness, ADR 0012), or of a step of
+// the release job outside the release steps (setup), written to --out as JSON for failure-issues.mjs, from the end
 // of the step's log (--log; a missing one means the job failed before the step logged anything), under --subject (the step by
 // default, a tool image tag for a push). Also appends where the failure is tracked to the job summary ($GITHUB_STEP_SUMMARY).
 // Needs no dependencies: it runs even when installing them failed.

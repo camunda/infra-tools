@@ -4,7 +4,7 @@
 
 - A tool image was built with another `install` block than its tool definition's (`its tool image was built with another install block`): an earlier run pushed it, then the `install` block changed without a revision bump. Bump the version's revision in `tools/<tool>/tool.json` to build it again.
 - A tool image has no build commit (`its tool image has no build commit`, the `org.opencontainers.image.revision` annotation): it was pushed before the annotation existed; bump its revision.
-- The record commit could not be pushed to `main`: the Infra - Misc App is no longer a bypass actor of the `main` ruleset (D49), or its token could not be generated from Vault (`secret/data/products/infra/ci/team-infrastructure`).
+- The record commit could not be pushed to `main`: the Infra - Misc App is no longer a bypass actor of the `main` ruleset, or its token could not be generated from Vault (`secret/data/products/infra/ci/team-infrastructure`).
 - A tool release could not be created (`HTTP 422`): its tag exists on another commit.
 - `ghcr.io` or the GitHub API kept failing past the retries: the next run records every published tool image the catalog lacks.
 

@@ -1,4 +1,4 @@
-// Failures of a release run (spec §5.5, ADR 0012, ADR 0013): the report of a release step that failed, as
+// Failures of a release run (ADR 0012, ADR 0013): the report of a release step that failed, as
 // scripts/failure-issues.mjs takes it ({ key, context, state, errors }).
 
 // The observed state of a release whose publication stopped at a step after drafts.
@@ -20,7 +20,7 @@ const RELEASE_STEPS = {
     state: STAYS_A_DRAFT,
   },
   mirror: {
-    context: (v) => `The release could not copy the \`${v}-tools\` index of release ${v} to a mirror: a release is published only once every mirror holds its index, with the same digests (D65).`,
+    context: (v) => `The release could not copy the \`${v}-tools\` index of release ${v} to a mirror: a release is published only once every mirror holds its index, with the same digests.`,
     state: STAYS_A_DRAFT,
   },
   notes: {

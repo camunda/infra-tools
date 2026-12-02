@@ -32,7 +32,7 @@ console.log(`  ${skipped} older or out-of-line versions skipped`);
 if (!shown.length) console.log('Nothing to publish: check the lines (from, versions) against the upstream versions.');
 
 const files = ['tool.json', 'install.sh', 'test.sh'].map((f) => join('tools', name, f));
-const lint = spawnSync('pre-commit', ['run', '--files', ...files, 'docs/spec.md'], { cwd: root, encoding: 'utf8' });
+const lint = spawnSync('pre-commit', ['run', '--files', ...files, 'docs/tool-definition.md'], { cwd: root, encoding: 'utf8' });
 if (lint.error) console.log('Lint: pre-commit not found, skipped');
 else {
   const failed = lint.stdout.split('\n').filter((l) => /Failed|- hook id|^[^ ].*:\d+/.test(l));
