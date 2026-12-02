@@ -12,6 +12,8 @@ import { fileURLToPath } from 'node:url';
 import { FakeRegistry, REPOSITORY, TOKEN } from './fake-registry.mjs';
 
 const SETUP = fileURLToPath(new URL('../../action/setup.sh', import.meta.url));
+// The tool definitions the action reads its layouts from, a copy of the former tools/ (java and maven are no longer tools).
+const TOOL_FIXTURES = fileURLToPath(new URL('./fixtures/tools', import.meta.url));
 const ARCH_FOLDERS = { 'linux/amd64': 'x64', 'linux/arm64': 'arm64' };
 
 // A tool image layer: opt/hostedtoolcache/<cache folder>/<folder version>/<arch>, marked complete, as build/tool.Dockerfile
@@ -42,10 +44,16 @@ const TOOLS = {
 
 let work;
 let registry;
+// The action script next to TOOL_FIXTURES, as it sits next to tools/ in the repository.
+let defaultSetup;
 
 // The test index: every version of TOOLS on both platforms.
 before(async () => {
   work = await mkdtemp(join(tmpdir(), 'infra-tools-action-'));
+  await mkdir(join(work, 'action-root/action'), { recursive: true });
+  await writeFile(join(work, 'action-root/action/setup.sh'), await readFile(SETUP));
+  await cp(TOOL_FIXTURES, join(work, 'action-root/tools'), { recursive: true });
+  defaultSetup = join(work, 'action-root/action/setup.sh');
   registry = new FakeRegistry();
   await registry.start();
   const entries = [];
@@ -98,7 +106,7 @@ beforeEach(async () => {
 });
 
 // Runs the action like the composite step of action.yml does, with the runner's environment.
-function action({ tools = '', toolCacheTools = '', env = {}, bash = 'bash', setup = SETUP } = {}) {
+function action({ tools = '', toolCacheTools = '', env = {}, bash = 'bash', setup = defaultSetup } = {}) {
   const files = { output: join(runner, 'output'), path: join(runner, 'path'), summary: join(runner, 'summary') };
   const child = spawn(bash, [setup], {
     env: {
@@ -340,12 +348,12 @@ test('an unreachable registry fails with a clear message', async () => {
   assert.match(result.log, /::error::infra-tools: cannot reach 127\.0\.0\.1:1/);
 });
 
-// A copy of the action, with the tool definitions of tools/ and the given release-please manifest (none: no manifest).
+// A copy of the action, with the tool definitions of TOOL_FIXTURES and the given release-please manifest (none: no manifest).
 async function actionWithManifest(manifest) {
   const action = join(runner, 'action');
   await mkdir(join(action, 'action'), { recursive: true });
   await writeFile(join(action, 'action/setup.sh'), await readFile(SETUP));
-  await cp(fileURLToPath(new URL('../../tools', import.meta.url)), join(action, 'tools'), { recursive: true });
+  await cp(TOOL_FIXTURES, join(action, 'tools'), { recursive: true });
   if (manifest) {
     await mkdir(join(action, '.github/config'), { recursive: true });
     await writeFile(join(action, '.github/config/.release-please-manifest.json'), manifest);
