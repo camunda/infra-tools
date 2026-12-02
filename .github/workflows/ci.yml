@@ -84,6 +84,34 @@ jobs:
         echo "builds=$(jq -c . "${OUT}/builds.json")" >>"${GITHUB_OUTPUT}"
         if [[ -f "${OUT}/comment.md" ]]; then cat "${OUT}/comment.md" >>"${GITHUB_STEP_SUMMARY}"; fi
 
+  # The action's keyring (PLAN.md P7): each key a P-256 public key named by its keyId. On main and the pull requests into it, no
+  # test key either (action/keys/test-keys.txt), which only a test branch may hold.
+  keys:
+    name: Check the action keyring
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+    - name: Checkout
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+
+    # No dependencies to install: check-keys.mjs uses built-in modules only.
+    - name: Set up Node.js
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version-file: .tool-versions
+        package-manager-cache: false
+
+    - name: Check each key is a P-256 public key named by its keyId
+      run: node scripts/check-keys.mjs
+
+    - name: Check no test key reaches main
+      if: github.ref == 'refs/heads/main' || github.base_ref == 'main' || github.event.merge_group.base_ref == 'refs/heads/main'
+      run: node scripts/check-keys.mjs --no-test-keys
+
   # Records (published/) come only from the records App's pushes (PLAN.md M2): a pull request that changes one fails.
   pr-records:
     name: Check the records are unchanged
@@ -467,6 +495,7 @@ jobs:
     permissions: {}
     needs:
     - test
+    - keys
     - pr-plan
     - pr-records
     - pr-dry-run

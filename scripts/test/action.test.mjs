@@ -931,7 +931,7 @@ test('mode: validate fails on a workflow it cannot read', async () => {
 // The keyring as checked in (P7): each key a P-256 public key in a file named by its keyId.
 test('every key of the action keyring is a P-256 public key named by its keyId', async () => {
   const dir = fileURLToPath(new URL('../../action/keys', import.meta.url));
-  for (const file of (await readdir(dir)).filter((f) => f !== 'README.md')) {
+  for (const file of (await readdir(dir)).filter((f) => f !== 'README.md' && f !== 'test-keys.txt')) {
     assert.match(file, /^[0-9a-f]{64}\.pem$/);
     const pem = await readFile(join(dir, file), 'utf8');
     assert.equal(createPublicKey(pem).asymmetricKeyDetails.namedCurve, 'prime256v1', file);
