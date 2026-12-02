@@ -1,8 +1,8 @@
-// Shared by the reconciler scripts (plan.mjs, record.mjs, publish.mjs): their options and the plan of every tool.
+// Shared by the reconciler scripts (plan.mjs, completeness.mjs, record.mjs, publish.mjs): their options. It loads no planner:
+// only plan.mjs needs Renovate, so only the plan jobs install npm packages (PLAN.md A18).
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
-import { planTool } from './plan.mjs';
-import { readRecord, readToolDefinition, readToolNames, ROOT } from './repository.mjs';
+import { ROOT } from './repository.mjs';
 
 // Options of a reconciler script: its own required options (e.g. { repository: '<owner>/<name>' }, name to value in its
 // usage), --out <dir> (default build/out/reconcile), its own flags (e.g. ['check'], false unless given) and its own optional
@@ -26,17 +26,4 @@ export function reconcilerOptions(script, required = {}, flags = [], optional = 
     throw new Error(`usage: node ${script} ${usage.join(' ')}`);
   }
   return values;
-}
-
-// Every tool definition, and its record items and its plan by tool name, against upstream and the records of the repository:
-// no registry read (PLAN.md D3).
-export async function planEveryTool() {
-  const tools = await Promise.all((await readToolNames()).map(readToolDefinition));
-  const records = {};
-  const plans = {};
-  for (const tool of tools) {
-    records[tool.name] = await readRecord(tool.name);
-    plans[tool.name] = await planTool(tool, { record: records[tool.name], now: Date.now() });
-  }
-  return { tools, records, plans };
 }
