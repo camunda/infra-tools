@@ -162,7 +162,7 @@ export async function attachRelease({ registry, mirrors = [], repository, github
 
   const notes = async () => {
     const before = previousRelease(releases, version);
-    const previous = before && (await releaseAssets(github, git, before, git.commit(`refs/tags/${before.tag_name}`))).tools;
+    const previous = before && (await releaseAssets(github, git, before, draft.ref)).tools;
     const body = releaseBody(draft.release.body, releaseNotesOf({ repository, tools, previous }));
     const written = [];
     if (body !== draft.release.body) {
