@@ -1,6 +1,6 @@
 // Minimal OCI distribution client: token exchange as on ghcr.io (any user name) or Artifact Registry (oauth2accesstoken), or Basic
 // auth on every request as on ECR (AWS, with the password of GetAuthorizationToken).
-import { duration } from './log.mjs';
+import { fetchRetrying, RETRY_DELAYS } from './fetch.mjs';
 import { manifestBytes, MEDIA_TYPES, sha256 } from './oci.mjs';
 
 const ACCEPT = [
@@ -9,33 +9,6 @@ const ACCEPT = [
   'application/vnd.docker.distribution.manifest.list.v2+json',
   'application/vnd.docker.distribution.manifest.v2+json',
 ].join(', ');
-
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
-// Waits before each retry of a transient error (ADR 0012): a step fails only when its error persists.
-const RETRY_DELAYS = [2000, 4000, 8000];
-// Statuses of a transient error: a rate limit, a server or gateway error.
-const transient = (status) => status === 429 || status >= 500;
-
-// fetch, retrying network errors and transient statuses after each of delays; the last response or error stands. Logs each
-// retry with the URL's origin and path only, never a header: a query, such as a pre-signed URL's, can hold a credential.
-async function fetchRetrying(url, options, delays, log) {
-  const { origin, pathname } = new URL(url);
-  for (let retry = 0; ; retry++) {
-    let res;
-    let error;
-    try {
-      res = await fetch(url, options);
-    } catch (err) {
-      if (retry >= delays.length) throw err;
-      error = err.cause?.message ?? err.message;
-    }
-    if (res && (!transient(res.status) || retry >= delays.length)) return res;
-    await res?.body?.cancel();
-    log(`retry ${retry + 1}/${delays.length} in ${duration(delays[retry])}: ${options.method ?? 'GET'} ${origin}${pathname}: ${error ?? `HTTP ${res.status}`}`);
-    await sleep(delays[retry]);
-  }
-}
 
 // tagExists(tag) of checkCatalogTags against the tags of registry (Registry.exists).
 export const tagExists = (registry) => (tag) => registry.exists(tag);
@@ -125,6 +98,13 @@ export class Registry {
   async manifestBytes(reference) {
     const res = await this.request(`/manifests/${reference}`, { headers: { Accept: ACCEPT } });
     return { bytes: Buffer.from(await res.arrayBuffer()), mediaType: res.headers.get('content-type') };
+  }
+
+  // The manifest at digest as served ({ bytes, mediaType }), checked against its digest: a tag can move, a digest cannot (D15).
+  async manifestAt(digest) {
+    const manifest = await this.manifestBytes(digest);
+    if (sha256(manifest.bytes) !== digest) throw new Error(`${this.repository}: manifest ${digest} does not match its digest`);
+    return manifest;
   }
 
   // Checked against its digest.
