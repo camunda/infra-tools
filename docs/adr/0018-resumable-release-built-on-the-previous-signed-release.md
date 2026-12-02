@@ -9,11 +9,11 @@ The steps, in the order that keeps everything a consumer can see for last:
 01. release-please opens the release PR from the commits since the last release, it is merged automatically, and release-please creates the draft `X.Y.Z` at the merge commit.
 02. Build `tools.json` and the index from the previous release, the records and `removed`.
 03. Verify each new entry: its manifest digest on `ghcr.io` equals the record, and every layer is present (a HEAD request).
-04. Copy each new entry to every mirror, with the same digests.
-05. Push `X.Y.Z-tools` to `ghcr.io` and every mirror.
+04. Push `X.Y.Z-tools` to `ghcr.io`.
+05. Copy each new entry and `X.Y.Z-tools` to every mirror, with the same digests.
 06. Sign (ADR 0017): the `sign` job rebuilds, compares, signs the statement and pushes the signature artifact to every registry.
 07. Add the release assets (`tools.json`, the envelope) and the notes to the draft.
-08. Smoke test: the newest released action installs from `X.Y.Z-tools`.
+08. Smoke test: the action at the release's commit (`uses: ./`) installs from `X.Y.Z-tools`; once the action has moved (ADR 0021), the newest released action does.
 09. Publish the draft, which creates the tag.
 10. Move `latest` on the mirrors, then on `ghcr.io`.
 11. Deploy the per-tool Renovate files to GitHub Pages (ADR 0019).
@@ -33,6 +33,6 @@ Nothing a consumer reads by default changes before step 10, and `latest` moves o
 - A release that fails for good before step 6 is dropped, and the next one starts clean; after step 6 it is finished, or its number is skipped.
 - How release-please behaves after a release PR is reverted and its draft deleted was not verified when this was decided; the refactoring's release tests cover it.
 - Revoking a version takes about a day: the release-merge workflow runs daily. Dispatching release-merge and then the release makes it quick (runbook `operations/revoke-a-version.md`).
-- A mirror outage delays a release at step 4, before anything is published (ADR 0007).
+- A mirror outage delays a release at step 5, before anything is published (ADR 0007).
 - Consumers no longer see this repository's release notes: the release notes of the action carry what they need (ADR 0021).
 - The release depends on the previous signed `tools.json`: a missing or unverifiable one stops the release, and does not fall back to the records.
