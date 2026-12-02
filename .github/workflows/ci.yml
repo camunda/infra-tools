@@ -15,37 +15,6 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # The index the action tests install from: the latest published release's (ADR 0013), never a draft's, whose index can be
-  # pushed before it is published.
-  index:
-    name: Find the latest release
-    permissions:
-      contents: read # read the latest release
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    outputs:
-      index: ${{ steps.index.outputs.index }}
-    steps:
-    - name: Checkout
-      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      with:
-        persist-credentials: false
-
-    # No dependencies to install: index.mjs latest-index uses none.
-    - name: Set up Node.js
-      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-      with:
-        node-version-file: .tool-versions
-
-    - name: Find the index of the latest release
-      id: index
-      env:
-        GH_TOKEN: ${{ github.token }}
-        REPOSITORY: ${{ github.repository }}
-      run: |
-        index="$(node scripts/index.mjs latest-index --image ghcr.io/camunda/infra-tools --repository "${REPOSITORY}")"
-        echo "index=${index}" >>"${GITHUB_OUTPUT}"
-
   test:
     name: Test scripts
     permissions:
@@ -160,12 +129,12 @@ jobs:
         PLATFORMS: ${{ matrix.platforms }}
       run: node scripts/build.mjs "${TOOL}" "${VERSION}" --revision "${REVISION}" --platforms "${PLATFORMS}"
 
+  # The action jobs run the action on real runners against a signed test index served on 127.0.0.1 by action-registry.mjs, from a
+  # copy of the action whose keyring trusts the key generated for the job: no secret, no registry of ours.
   action-linux:
     name: Test action (${{ matrix.runner }})
-    needs: index
     permissions:
       contents: read
-      packages: read # pull the index and the tool images
     strategy:
       fail-fast: false
       matrix:
@@ -179,15 +148,25 @@ jobs:
       with:
         persist-credentials: false
 
+    # No dependencies to install: the fake registries use built-in modules only.
+    - name: Set up Node.js
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version-file: .tool-versions
+
+    - name: Serve a signed test index to a copy of the action
+      run: node scripts/test/action-registry.mjs .action-under-test
+
     - name: Install maven
       id: install
-      uses: ./
+      uses: ./.action-under-test
       with:
         tools: maven@3
-        index: ${{ needs.index.outputs.index }}
+        index: ${{ env.TEST_INDEX }}
+        token: ${{ env.TEST_TOKEN }}
         summary: true
 
-    - name: Check maven is installed and on PATH
+    - name: Check maven is installed and on PATH, and its install figures name the index digest
       env:
         VERSIONS: ${{ steps.install.outputs.versions }}
       run: |
@@ -196,38 +175,56 @@ jobs:
         arch="$(tr '[:upper:]' '[:lower:]' <<<"${RUNNER_ARCH}")"
         test -f "${RUNNER_TOOL_CACHE}/maven/${version}/${arch}.complete"
         [[ "$(command -v mvn)" == "${RUNNER_TOOL_CACHE}/maven/${version}/${arch}/bin/mvn" ]]
-        mvn --version | grep -F "Apache Maven ${version} "
+        mvn --version | grep -Fx "Apache Maven ${version}"
+        jq -se --arg index "${TEST_INDEX_DIGEST}" '.[-1] | .outcome == "installed" and .index == $index and .release == "1.2.3"' \
+          "${RUNNER_TEMP}/ci-analytics/tool-installs.jsonl"
 
-    - name: Install maven again, with an unreachable index
+    - name: Install maven again
       id: present
-      uses: ./
+      uses: ./.action-under-test
       with:
         tools: maven@3
-        index: 127.0.0.1:1/camunda/infra-tools:none
+        index: ${{ env.TEST_INDEX }}
+        token: ${{ env.TEST_TOKEN }}
+
+    - name: Check maven is present, not downloaded again
+      env:
+        INSTALLED: ${{ steps.install.outputs.versions }}
+        PRESENT: ${{ steps.present.outputs.versions }}
+      run: |
+        [[ "${PRESENT}" == "${INSTALLED}" ]]
+        jq -se '.[-1].outcome == "present"' "${RUNNER_TEMP}/ci-analytics/tool-installs.jsonl"
 
     - name: Install an unknown version
       id: unknown
       continue-on-error: true
-      uses: ./
+      uses: ./.action-under-test
       with:
         tools: maven@99
-        index: ${{ needs.index.outputs.index }}
+        index: ${{ env.TEST_INDEX }}
+        token: ${{ env.TEST_TOKEN }}
 
-    - name: Check a present tool needs no network and an unknown version fails
+    - name: Install from an unsigned index
+      id: unsigned
+      continue-on-error: true
+      uses: ./.action-under-test
+      with:
+        tools: maven@3.9
+        index: ${{ env.TEST_UNSIGNED_INDEX }}
+        token: ${{ env.TEST_TOKEN }}
+
+    - name: Check an unknown version and an unsigned index fail
       env:
-        INSTALLED: ${{ steps.install.outputs.versions }}
-        PRESENT: ${{ steps.present.outputs.versions }}
         UNKNOWN: ${{ steps.unknown.outcome }}
+        UNSIGNED: ${{ steps.unsigned.outcome }}
       run: |
-        [[ "${PRESENT}" == "${INSTALLED}" ]]
         [[ "${UNKNOWN}" == failure ]]
+        [[ "${UNSIGNED}" == failure ]]
 
   action-validate:
     name: Test action (validate mode)
-    needs: index
     permissions:
       contents: read
-      packages: read # pull the index
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -238,6 +235,15 @@ jobs:
         persist-credentials: false
         path: infra-tools
 
+    # No dependencies to install: the fake registries use built-in modules only.
+    - name: Set up Node.js
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version-file: infra-tools/.tool-versions
+
+    - name: Serve a signed test index to a copy of the action
+      run: node infra-tools/scripts/test/action-registry.mjs infra-tools-under-test
+
     - name: Add a workflow with valid selectors
       run: |
         mkdir -p .github/workflows
@@ -245,12 +251,13 @@ jobs:
         ls -A "${RUNNER_TOOL_CACHE}" >"${RUNNER_TEMP}/tool-cache-before"
         echo "PATH_BEFORE=${PATH}" >>"${GITHUB_ENV}"
 
-    - name: Validate valid selectors
+    - name: Validate valid selectors, against the index digest
       id: valid
-      uses: ./infra-tools
+      uses: ./infra-tools-under-test
       with:
         mode: validate
-        index: ${{ needs.index.outputs.index }}
+        index: ${{ env.TEST_INDEX_BY_DIGEST }}
+        token: ${{ env.TEST_TOKEN }}
 
     - name: Check validate installs nothing and leaves PATH unchanged
       env:
@@ -266,10 +273,11 @@ jobs:
     - name: Validate invalid selectors
       id: invalid
       continue-on-error: true
-      uses: ./infra-tools
+      uses: ./infra-tools-under-test
       with:
         mode: validate
-        index: ${{ needs.index.outputs.index }}
+        index: ${{ env.TEST_INDEX_BY_DIGEST }}
+        token: ${{ env.TEST_TOKEN }}
 
     - name: Check invalid selectors fail
       env:
@@ -278,10 +286,8 @@ jobs:
 
   action-tool-cache:
     name: Test action tool cache (${{ matrix.runner }})
-    needs: index
     permissions:
       contents: read
-      packages: read # pull the index and the tool images
     strategy:
       fail-fast: false
       matrix:
@@ -294,65 +300,41 @@ jobs:
       with:
         persist-credentials: false
 
-    # GitHub-hosted runners come with Java and Node.js in the tool cache: remove them so the action installs its own.
-    - name: Empty the runner's Java and Node.js tool cache
-      run: rm -rf "${RUNNER_TOOL_CACHE}/Java_Temurin-Hotspot_jdk" "${RUNNER_TOOL_CACHE}/node"
-
-    - name: Install java and node into the tool cache
-      id: install
-      uses: ./
+    # No dependencies to install: the fake registries use built-in modules only.
+    - name: Set up Node.js
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       with:
-        tool-cache: |
-          java@21
-          node@26
-        index: ${{ needs.index.outputs.index }}
+        node-version-file: .tool-versions
 
-    # A marker in each installed folder shows the setup-* actions below use it: a download would replace the folder.
-    # A lower build of the same Java version next to it checks which build setup-java picks when several are present.
-    - name: Check java and node are in the tool cache, and mark them
+    - name: Serve a signed test index to a copy of the action
+      run: node scripts/test/action-registry.mjs .action-under-test
+
+    # GitHub-hosted runners come with Node.js in the tool cache: remove it so the action installs its own (the test index's
+    # node, a script printing its version). The registries keep running on the removed Node.js.
+    - name: Empty the runner's Node.js tool cache
+      run: rm -rf "${RUNNER_TOOL_CACHE}/node"
+
+    - name: Install node into the tool cache
+      id: install
+      uses: ./.action-under-test
+      with:
+        tool-cache: node@26
+        index: ${{ env.TEST_INDEX }}
+        token: ${{ env.TEST_TOKEN }}
+
+    # A marker in the installed folder shows setup-node uses it: a download would replace the folder.
+    - name: Check node is in the tool cache, and mark it
       id: installed
       env:
         VERSIONS: ${{ steps.install.outputs.versions }}
       run: |
-        [[ "$(jq -c 'keys' <<<"${VERSIONS}")" == '["java","node"]' ]]
-        java="$(jq -er .java <<<"${VERSIONS}")"
+        [[ "$(jq -c 'keys' <<<"${VERSIONS}")" == '["node"]' ]]
         node="$(jq -er .node <<<"${VERSIONS}")"
-        case "${RUNNER_ARCH}" in X64) java_arch=x64 node_arch=x64 ;; ARM64) java_arch=aarch64 node_arch=arm64 ;; esac
-        java_home="${RUNNER_TOOL_CACHE}/Java_Temurin-Hotspot_jdk/${java/+/-}/${java_arch}"
+        case "${RUNNER_ARCH}" in X64) node_arch=x64 ;; ARM64) node_arch=arm64 ;; esac
         node_home="${RUNNER_TOOL_CACHE}/node/${node}/${node_arch}"
-        test -f "${java_home}.complete"
         test -f "${node_home}.complete"
-        touch "${java_home}/infra-tools-marker" "${node_home}/infra-tools-marker"
-        lower="${RUNNER_TOOL_CACHE}/Java_Temurin-Hotspot_jdk/${java%%+*}-0/${java_arch}"
-        mkdir -p "$(dirname "${lower}")"
-        ln -s "${java_home}" "${lower}"
-        touch "${lower}.complete"
-        echo "java-home=${java_home}" >>"${GITHUB_OUTPUT}"
+        touch "${node_home}/infra-tools-marker"
         echo "node-home=${node_home}" >>"${GITHUB_OUTPUT}"
-
-    - name: Set up the resolved Java build
-      uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-      with:
-        distribution: temurin
-        java-version: ${{ fromJSON(steps.install.outputs.versions).java }}
-
-    - name: Check setup-java uses the installed build
-      env:
-        JAVA_HOME_WANTED: ${{ steps.installed.outputs.java-home }}
-      run: |
-        [[ "${JAVA_HOME}" == "${JAVA_HOME_WANTED}" ]]
-        test -f "${JAVA_HOME}/infra-tools-marker"
-
-    - name: Set up Java by its major, with two builds present
-      uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-      with:
-        distribution: temurin
-        java-version: '21'
-
-    - name: Check setup-java picks the highest build
-      env:
-        JAVA_HOME_WANTED: ${{ steps.installed.outputs.java-home }}
-      run: '[[ "${JAVA_HOME}" == "${JAVA_HOME_WANTED}" ]]'
 
     - name: Set up the resolved Node.js version
       uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -366,13 +348,12 @@ jobs:
         [[ "$(command -v node)" == "${NODE_HOME}/bin/node" ]]
         test -f "${NODE_HOME}/infra-tools-marker"
 
-  # No GKE metadata server on GitHub-hosted runners: the mirror fails and the action falls back to ghcr.io.
+  # The action reads its default index, ghcr.io/camunda/infra-tools:latest, through an http proxy that sends ghcr.io and the
+  # mirrors to the fake registries.
   action-mirror:
-    name: Test action (mirror fallback)
-    needs: index
+    name: Test action (mirror)
     permissions:
       contents: read
-      packages: read # pull the index and the tool images from ghcr.io
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -381,23 +362,64 @@ jobs:
       with:
         persist-credentials: false
 
-    - name: Install maven, with a failing mirror
-      id: install
-      uses: ./
+    # No dependencies to install: the fake registries use built-in modules only.
+    - name: Set up Node.js
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version-file: .tool-versions
+
+    - name: Serve a signed test index to a copy of the action
+      run: node scripts/test/action-registry.mjs .action-under-test
+
+    - name: Install maven from the mirror
+      uses: ./.action-under-test
       env:
-        INFRA_TOOLS_MIRROR: europe-west1-docker.pkg.dev/ci-30-162810/infra-tools
+        INFRA_TOOLS_MIRROR: ${{ env.TEST_MIRROR }}
+        http_proxy: ${{ env.TEST_PROXY }}
       with:
         tools: maven@3
-        index: ${{ needs.index.outputs.index }}
+        token: ${{ env.TEST_TOKEN }}
 
-    - name: Check maven is installed
+    - name: Check maven came from the mirror, and remove it
+      run: |
+        jq -se --arg registry "${TEST_MIRROR%%/*}" --arg index "${TEST_INDEX_DIGEST}" \
+          '.[-1] | .outcome == "installed" and .registry == $registry and .index == $index' "${RUNNER_TEMP}/ci-analytics/tool-installs.jsonl"
+        rm -rf "${RUNNER_TOOL_CACHE}/maven"
+
+    - name: Install maven with a mirror serving a wrong layer
+      uses: ./.action-under-test
       env:
-        VERSIONS: ${{ steps.install.outputs.versions }}
-      run: mvn --version | grep -F "Apache Maven $(jq -er .maven <<<"${VERSIONS}") "
+        INFRA_TOOLS_MIRROR: ${{ env.TEST_BAD_MIRROR }}
+        http_proxy: ${{ env.TEST_PROXY }}
+      with:
+        tools: maven@3
+        token: ${{ env.TEST_TOKEN }}
+
+    - name: Check maven came from ghcr.io, by the index digest
+      run: |
+        jq -se --arg index "${TEST_INDEX_DIGEST}" '.[-1] | .outcome == "installed" and .registry == "ghcr.io" and .index == $index' \
+          "${RUNNER_TEMP}/ci-analytics/tool-installs.jsonl"
+        mvn --version | grep -F "Apache Maven "
+        rm -rf "${RUNNER_TOOL_CACHE}/maven"
+
+    - name: Install maven with a mirror serving a forged index
+      id: forged
+      continue-on-error: true
+      uses: ./.action-under-test
+      env:
+        INFRA_TOOLS_MIRROR: ${{ env.TEST_FORGED_MIRROR }}
+        http_proxy: ${{ env.TEST_PROXY }}
+      with:
+        tools: maven@3
+        token: ${{ env.TEST_TOKEN }}
+
+    - name: Check a forged index fails
+      env:
+        OUTCOME: ${{ steps.forged.outcome }}
+      run: '[[ "${OUTCOME}" == failure ]]'
 
   action-macos:
     name: Test action (macos-latest)
-    needs: index
     permissions:
       contents: read
     runs-on: macos-latest
@@ -413,7 +435,6 @@ jobs:
       uses: ./
       with:
         tools: maven@3
-        index: ${{ needs.index.outputs.index }}
 
     - name: Check nothing is installed
       env:
@@ -425,7 +446,6 @@ jobs:
     if: always()
     permissions: {}
     needs:
-    - index
     - test
     - pr-plan
     - pr-dry-run
