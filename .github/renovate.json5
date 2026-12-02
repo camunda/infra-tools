@@ -39,10 +39,10 @@
     labels: ["security"],
     enabled: true,
   },
+  // A lock file refresh pulls new transitive versions without review: a person merges it.
   lockFileMaintenance: {
-    addLabels: ["automerge"],
     schedule: "every weekend",
-    automerge: true,
+    automerge: false,
     enabled: true,
   },
   packageRules: [
@@ -53,6 +53,20 @@
       matchFileNames: ["build/builder.Dockerfile"],
       matchPackageNames: ["mirror.gcr.io/library/ubuntu"],
       allowedVersions: "/^24\\.04$/",
+    },
+    {
+      // One FROM stage per release of UBUNTU_RELEASES, pinned by digest: only the digests move.
+      description: "Ubuntu test image: digests only",
+      matchFileNames: ["build/test.Dockerfile"],
+      matchPackageNames: ["mirror.gcr.io/library/ubuntu"],
+      matchUpdateTypes: ["major", "minor", "patch"],
+      enabled: false,
+    },
+    {
+      // A malicious npm release is usually found and unpublished within days.
+      description: "npm updates wait 3 days after their release",
+      matchManagers: ["npm"],
+      minimumReleaseAge: "3 days",
     },
     {
       description: "Labeling: GitHub Actions PRs",
