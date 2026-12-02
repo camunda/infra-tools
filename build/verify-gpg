@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Usage: verify-gpg <signature> <file> <key.asc>...
+# Checks that <signature>, a detached OpenPGP signature of <file>, is valid and made by one of the ASCII-armored public keys
+# given, which are the only keys trusted (no keyring of the machine, no key server). Fails on a bad, missing or inline signature
+# and on an unknown, expired or revoked key.
+set -euo pipefail
+export LC_ALL=C
+signature="${1:?usage: verify-gpg <signature> <file> <key.asc>...}"
+file="${2:?usage: verify-gpg <signature> <file> <key.asc>...}"
+shift 2
+if (($# == 0)); then
+  echo "verify-gpg: no key given" >&2
+  exit 1
+fi
+home="$(mktemp -d)"
+trap 'rm -rf "${home}"' EXIT
+# gpgv reads binary keyrings only.
+cat "$@" | gpg --homedir "${home}" --batch --dearmor >"${home}/keyring.gpg"
+if ! status="$(gpgv --homedir "${home}" --keyring "${home}/keyring.gpg" --status-fd 1 "${signature}" "${file}" 2>"${home}/stderr")"; then
+  echo "verify-gpg: ${file}: $(tail -n 3 "${home}/stderr" | tr '\n' ' ')" >&2
+  exit 1
+fi
+# gpgv exits 0 on a good signature by an expired or revoked key.
+if grep -Eq '^\[GNUPG:\] (EXPKEYSIG|REVKEYSIG|EXPSIG) ' <<<"${status}"; then
+  echo "verify-gpg: ${file}: ${signature} is made by an expired or revoked key" >&2
+  exit 1
+fi
