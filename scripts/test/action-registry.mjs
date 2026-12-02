@@ -1,6 +1,6 @@
 // Serves the action tests' signed index (action-index.mjs) on 127.0.0.1 for the action jobs of ci.yml, which run the action on
 // real runners with no secret and no registry of ours: a source registry, which plays ghcr.io behind an http proxy, and three
-// mirrors behind the same proxy, serving the same content, a wrong maven layer, and a forged `latest`. The key that signs the
+// mirrors behind the same proxy, serving the same content, a wrong maven layer, and a forged (unsigned) `latest`. The key that signs the
 // index is generated here and written into the keyring of a copy of the action, the only keyring that trusts it.
 //
 // Usage: node scripts/test/action-registry.mjs <dir>

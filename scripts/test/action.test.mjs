@@ -639,18 +639,41 @@ test('a wrong layer or platform manifest on the mirror comes from ghcr.io by dig
   assert.ok(existsSync(toolCache('maven/3.9.16/x64.complete')));
 });
 
-test('a mirror serving a forged index fails closed: ghcr.io is asked for that digest, never for the tag', async () => {
+// A forged index on the mirror is never looked up by its digest: ghcr.io is asked for the reference of the input, once.
+test('a mirror serving a forged index falls back to ghcr.io by the tag asked for, whose index installs', async () => {
   mirror.manifests = new Map(registry.manifests);
-  const forged = await publishIndex(mirror, variant('forged'), { tags: ['test-tools'] });
-  const result = await action({ tools: 'maven@3.9', env: onGke() });
+  const stranger = testKey();
+  const unsigned = await publishIndex(mirror, variant('forged'), { tags: ['test-tools'] });
+  const signed = await publishIndex(mirror, variant('forged-signed'), { tags: ['test-tools'], signers: [stranger.signer] });
+  for (const [forged, why] of [
+    [signed, `the index ${signed} has no valid signature from a key of this action`],
+    [unsigned, `no signature ${MIRROR}/${REPOSITORY}:${signatureTag(unsigned)}`],
+  ]) {
+    mirror.manifests.set('test-tools', mirror.manifests.get(forged));
+    await rm(toolCache(), { recursive: true, force: true });
+    registry.requests = [];
+    const result = await action({ tools: 'maven@3.9', env: onGke() });
+    assert.equal(result.status, 0, result.log);
+    assert.ok(result.log.includes(mirrorFailed(why)), result.log);
+    assert.match(result.log, new RegExp(`^infra-tools: ${SOURCE_INDEX} is ${digest}, release 1\\.2\\.3`, 'm'));
+    assert.match(result.log, /^maven@3\.9: 3\.9\.16 installed .* from ghcr\.io -> /m);
+    assert.deepEqual(tagRequests(), [`GET /v2/${REPOSITORY}/manifests/test-tools`]);
+    assert.ok(!registry.requests.some((r) => r.includes(forged)), registry.requests.join('\n'));
+  }
+});
+
+test('a mirror serving a forged index, and ghcr.io one that fails the same checks, fails closed', async () => {
+  const unsigned = await publishIndex(registry, variant('unsigned-source'), { tags: ['forged-everywhere'] });
+  mirror.manifests = new Map(registry.manifests);
+  const forged = await publishIndex(mirror, variant('forged-mirror'), { tags: ['forged-everywhere'], signers: [testKey().signer] });
+  const result = await action({ tools: 'maven@3.9', env: onGke({ INDEX: `${SOURCE}:forged-everywhere` }) });
   assert.notEqual(result.status, 0);
-  assert.ok(result.log.includes(mirrorFailed(`no signature ${MIRROR}/${REPOSITORY}:${signatureTag(forged)}`)), result.log);
-  assert.ok(errors(result.log).includes(`::error::infra-tools: no index ${SOURCE}@${forged}`), result.log);
-  assert.deepEqual(tagRequests(), []);
+  assert.ok(result.log.includes(mirrorFailed(`the index ${forged} has no valid signature from a key of this action`)), result.log);
+  assert.ok(errors(result.log).includes(`::error::infra-tools: no signature ${SOURCE}:${signatureTag(unsigned)}`), result.log);
   assert.deepEqual(await readdir(toolCache()), []);
 });
 
-test('a mirror serving another signed index than ghcr.io, without its signature, installs that index from ghcr.io by digest', async () => {
+test('a mirror serving another signed index than ghcr.io, without its signature, falls back to the index ghcr.io serves for the tag', async () => {
   const other = await publishIndex(registry, variant('other-latest'), { signers: [key.signer] });
   mirror.manifests = new Map(registry.manifests);
   mirror.manifests.set('test-tools', registry.manifests.get(other));
@@ -658,8 +681,8 @@ test('a mirror serving another signed index than ghcr.io, without its signature,
   const result = await action({ tools: 'maven@3.9', env: onGke() });
   assert.equal(result.status, 0, result.log);
   assert.ok(result.log.includes(mirrorFailed(`no signature ${MIRROR}/${REPOSITORY}:${signatureTag(other)}`)), result.log);
-  assert.match(result.log, new RegExp(`^infra-tools: ${SOURCE_INDEX} is ${other}, release 1\\.2\\.3`, 'm'));
-  assert.deepEqual(tagRequests(), []);
+  assert.match(result.log, new RegExp(`^infra-tools: ${SOURCE_INDEX} is ${digest}, release 1\\.2\\.3`, 'm'));
+  assert.deepEqual(tagRequests(), [`GET /v2/${REPOSITORY}/manifests/test-tools`]);
 });
 
 test('an index on another registry than ghcr.io ignores the mirror', async () => {
