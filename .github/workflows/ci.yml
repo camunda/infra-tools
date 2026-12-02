@@ -40,14 +40,13 @@ jobs:
     - name: Run tests
       run: npm test --prefix scripts
 
-  # Pull request checks: plan the tools the PR changes, warn about revisions, comment the release notes preview.
-  # Read only: nothing is pushed or published.
+  # Pull request checks: plan the tools the PR changes from the records, warn about revisions, comment the release notes
+  # preview from the latest release's tools.json. Read only: nothing is pushed or published, no registry is read.
   pr-plan:
     name: Plan pull request
     if: github.event_name == 'pull_request'
     permissions:
-      contents: read
-      packages: read # read published tags and the latest release's index
+      contents: read # read the latest release's tools.json
       pull-requests: write # comment the release notes preview
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -71,7 +70,7 @@ jobs:
         cache-dependency-path: scripts/package-lock.json
 
     - name: Install dependencies
-      run: npm ci --prefix scripts
+      run: npm ci --ignore-scripts --prefix scripts
 
     - name: Check the pull request
       id: check
@@ -81,7 +80,7 @@ jobs:
         # Fork PRs get a read-only token: no comment, the preview stays in the job summary.
         PR: ${{ github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.number || '' }}
       run: |
-        node scripts/pull-request.mjs --image ghcr.io/camunda/infra-tools --repository "${REPOSITORY}" --out "${OUT}" ${PR:+--comment "${PR}"}
+        node scripts/pull-request.mjs --repository "${REPOSITORY}" --out "${OUT}" ${PR:+--comment "${PR}"}
         echo "builds=$(jq -c . "${OUT}/builds.json")" >>"${GITHUB_OUTPUT}"
         if [[ -f "${OUT}/comment.md" ]]; then cat "${OUT}/comment.md" >>"${GITHUB_STEP_SUMMARY}"; fi
 
@@ -111,7 +110,7 @@ jobs:
         cache-dependency-path: scripts/package-lock.json
 
     - name: Install dependencies
-      run: npm ci --prefix scripts
+      run: npm ci --ignore-scripts --prefix scripts
 
     - name: Set up QEMU
       uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
