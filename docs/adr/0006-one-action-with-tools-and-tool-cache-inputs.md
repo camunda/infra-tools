@@ -21,3 +21,7 @@ Jobs use a single action, `camunda/infra-tools@<sha>`, with two inputs: `tools` 
 - **Two actions** (root action for plain tools, `camunda/infra-tools/cache` for tool-cache tools, which this ADR replaces): two pins, two steps and two index lookups per job, harder to explain.
 - **One input with a prefix** (`cache:java@21`): one list, but the prefix complicates selectors and Renovate's matching.
 - **One input, kind taken from the tool definition**: simplest YAML, but leaves the wrong-version case above invisible in the workflow.
+
+## Amendment: the action moves, and its pin no longer pins the tools
+
+The action lives in `camunda/infra-global-github-actions/infra-tools/`, pinned as `camunda/infra-global-github-actions/infra-tools@<sha> # infra-tools-X.Y.Z` (ADR 0021). Its pin fixes the action's code and its signing keys, not the tool versions: it installs from the `latest` index unless its `index` input names a tag or a digest, with one lookup of the tag per run (ADR 0016). The `tools` and `tool-cache` inputs and the example above are unchanged apart from the path of the action.

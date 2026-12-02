@@ -14,3 +14,7 @@ A version is published as soon as one platform has it, as revision 1 with the pl
 - Each late platform produces a new revision, catalog index update and release.
 - A platform that upstream never publishes stays in the job summary warning on every run.
 - A manual `revisions` value must be above the highest published revision: the PR check fails otherwise, and the reconciler refuses to overwrite a tag.
+
+## Amendment: the revision comes from the record
+
+The reconciler takes the revision from the record of the version (the recorded revision plus one, or the manual `revisions` value when higher), not from the highest tag of the registry, and reuses the other platforms' manifests by the digests recorded in git (ADR 0015). It never overwrites a recorded tag, while a tag without a record is not published and may be overwritten. A manual `revisions` value must be above the highest recorded revision. The "catalog index" above is the next release's index, which still points to the new revision only (ADR 0018).
