@@ -15,7 +15,7 @@ The contract between them is the index and the statement, `infra-tools-index/v1`
 
 The internal package grants read access to `infra-global-github-actions` for its CI ("Manage Actions access"). Consumers no longer see this repository's release notes: the release notes of the action carry what they need.
 
-Until the pull request that introduces this design is merged, the action stays in this repository (`action.yml` and `action/`), so one pull request can be tested end to end. It moves to `infra-global-github-actions/infra-tools/` after the merge, once the protections below exist.
+Until the pull request that introduces this design is merged, the action stays in this repository (`action.yml` and `action/`), so one pull request can be tested end to end. It moves to `infra-global-github-actions/infra-tools/` after the merge, once the protections below exist. The release's smoke test changes with the move: until then it runs the action at the release's commit (`uses: ./` in `release.yml`), afterwards the newest released action, as consumers pin it.
 
 What the action trusts is its own folder, so that folder is protected in `infra-global-github-actions` before the move:
 

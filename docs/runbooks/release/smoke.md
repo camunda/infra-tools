@@ -1,14 +1,14 @@
 # Release: smoke
 
-This step installs a tool from `<release>-tools` with the newest released action, before the draft is published (ADR 0018). The release is signed already.
+This step installs a tool from `<release>-tools` with the action at the release's commit (the newest released action once the action has moved, ADR 0021), before the draft is published (ADR 0018). The release is signed already.
 
 ## Likely causes
 
-- The action rejected the signature (`no valid signature from a known key`, `unknown key`): the key that signed is not in the keyring of the newest released action, for example after a key rotation that was not followed by an action release. See `docs/runbooks/operations/rotate-a-key.md`.
+- The action rejected the signature (`no valid signature from a known key`, `unknown key`): the key that signed is not in the keyring of the action the smoke test runs, for example after a key rotation that was not followed by an action release. See `docs/runbooks/operations/rotate-a-key.md`.
 - The action rejected the statement (`index digest`, `release below min-release`, `release does not match the requested X.Y.Z`): the statement does not match what the action computed or was asked for, or `min-release` of the action is above this release.
 - `openssl` is missing on the runner (`openssl is required`): the smoke test runs where `openssl` is installed; fix its runner.
 - A tool did not install (`HTTP 404`, `digest mismatch`, a missing layer): a mirror or `ghcr.io` does not serve what the index lists. Check the mirror steps and the registry.
-- The action itself is broken (a bug in the newest released action): fix it in `camunda/infra-global-github-actions` (or in `action/` before the move) and release it; the smoke test runs the newest release.
+- The action itself is broken (a bug in the action the smoke test runs): fix it in `action/` before the move (the fix reaches the next release, whose commit holds it), or in `camunda/infra-global-github-actions` after it, and release it.
 
 Because the release is signed, a failure here is fixed outside the release, and a rerun finishes the same release. If the release itself cannot be finished, skip its number as in `docs/runbooks/operations/drop-a-release.md`.
 
