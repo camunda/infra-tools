@@ -1,11 +1,16 @@
-# Critical paths: the code that builds, signs and releases the tools, the keys the builds trust, and the action consumers run.
-# The `main` ruleset requires a review from the infra maintenance DRI on changes to them (code owner review).
+# Critical paths: the code that builds, signs and releases the tools, the keys the builds trust, the tool definitions and the
+# records the releases are built from, the Node.js version the scripts run on, and the action consumers run. The `main` ruleset
+# requires a review from the infra maintenance DRI on changes to them (code owner review). Records come only from the records
+# App's pushes: ci.yml also fails a pull request that changes them.
 /.github/CODEOWNERS  @camunda/infra-maintenance-dri
 /.github/**          @camunda/infra-maintenance-dri
+/.tool-versions      @camunda/infra-maintenance-dri
 /scripts/**          @camunda/infra-maintenance-dri
 /build/**            @camunda/infra-maintenance-dri
+/tools/*/tool.json   @camunda/infra-maintenance-dri
 /tools/*/*.sh        @camunda/infra-maintenance-dri
 /tools/*/keys/**     @camunda/infra-maintenance-dri
+/published/**        @camunda/infra-maintenance-dri
 /action/**           @camunda/infra-maintenance-dri
 /action.yml          @camunda/infra-maintenance-dri
 
