@@ -338,11 +338,13 @@ jobs:
       if: steps.guard.outputs.superseded == 'false'
       uses: hashicorp/vault-action@892a26828f195e65540a40b4768ae4571f51ebfc # v4.0.0
       with:
-        url: ${{ secrets.VAULT_ADDR }}
+        # TEST WINDOW: remove before merge. During the release tests the records App key is in dev Vault; keep the
+        # secrets.VAULT_* values only.
+        url: ${{ secrets.VAULT_RECORDS_ADDR || secrets.VAULT_ADDR }}
         method: jwt
         role: ${{ secrets.VAULT_RECORDS_JWT_ROLE }}
-        path: ${{ secrets.VAULT_JWT_PATH }}
-        jwtGithubAudience: ${{ secrets.VAULT_JWT_AUDIENCE }}
+        path: ${{ secrets.VAULT_RECORDS_JWT_PATH || secrets.VAULT_JWT_PATH }}
+        jwtGithubAudience: ${{ secrets.VAULT_RECORDS_JWT_AUDIENCE || secrets.VAULT_JWT_AUDIENCE }}
         exportEnv: false # we rely on step outputs, no need for environment variables
         secrets: |
           secret/data/products/infra-tools/ci/records RECORDS_APP_ID;

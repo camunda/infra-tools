@@ -49,6 +49,9 @@ env:
   # <name>=<user>@<registry>/<repository>, logged in with the token of the job's login step for that mirror (MIRROR_TOKEN_<NAME>).
   MIRRORS: >-
     gar=oauth2accesstoken@europe-west1-docker.pkg.dev/ci-30-162810/infra-tools/camunda/infra-tools ecr=AWS@463214588456.dkr.ecr.eu-central-1.amazonaws.com/camunda/infra-tools
+  # TEST WINDOW: remove before merge, with its use in each `read -ra mirrors` step. The release tests run on
+  # refactor-architecture without mirrors: the mirror identities only trust main (PLAN.md, gated steps).
+  NO_MIRRORS: ${{ github.ref == 'refs/heads/refactor-architecture' }}
   PAGES_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
   FAIL_AT: ${{ github.run_attempt == '1' && inputs.fail-at || '' }}
 
@@ -175,6 +178,7 @@ jobs:
         RELEASES_APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
       run: |
         read -ra mirrors <<<"${MIRRORS}"
+        [[ "${NO_MIRRORS}" != true ]] || mirrors=() # TEST WINDOW
         node scripts/release.mjs prepare --image "${IMAGE}" --repository "${REPOSITORY}" --out "${OUT}/prepare" "${mirrors[@]/#/--mirror=}" \
           --branch "origin/${GITHUB_REF_NAME}" --releases-app "${RELEASES_APP_SLUG}[bot]"
 
@@ -358,6 +362,7 @@ jobs:
         RELEASE: ${{ needs.prepare.outputs.release }}
       run: |
         read -ra mirrors <<<"${MIRRORS}"
+        [[ "${NO_MIRRORS}" != true ]] || mirrors=() # TEST WINDOW
         node scripts/release.mjs attach --image "${IMAGE}" --repository "${REPOSITORY}" --out "${OUT}/attach" "${mirrors[@]/#/--mirror=}" \
           --release "${RELEASE}" --signed "${OUT}/signed"
 
@@ -518,6 +523,7 @@ jobs:
         DRAFT: ${{ needs.prepare.outputs.draft }}
       run: |
         read -ra mirrors <<<"${MIRRORS}"
+        [[ "${NO_MIRRORS}" != true ]] || mirrors=() # TEST WINDOW
         expected=()
         if [[ -n "${RELEASE}" ]]; then expected+=(--release "${RELEASE}"); fi
         if [[ "${DRAFT}" == true ]]; then expected+=(--draft); fi
