@@ -424,10 +424,10 @@ async function main() {
 
   await scenario('E1', 'bootstrap: plan from empty records, build, test, push, record', async () => {
     const run = await reconcile('e1', upstream);
-    assert.deepEqual(run.builds.map((b) => [b.tag, b.platforms]), [['jq-1.8.2-r1', 'linux/arm64'], ['node-26.13.1-r2', 'linux/arm64']]);
+    assert.deepEqual(run.builds.map((b) => [b.tag, b.platforms]), [['jq-1.8.2-r1', 'linux/arm64'], ['node-26.13.1-r1', 'linux/arm64']]);
     assert.deepEqual(run.failures, {});
     assert.deepEqual(run.files, ['published/jq.json', 'published/node.json'], 'check-records.sh accepts both records');
-    for (const [tool, tag] of [['jq', 'jq-1.8.2-r1'], ['node', 'node-26.13.1-r2']]) {
+    for (const [tool, tag] of [['jq', 'jq-1.8.2-r1'], ['node', 'node-26.13.1-r1']]) {
       const items = parseRecord(tool, await readFile(join(repo, recordPath(tool)), 'utf8'));
       assert.deepEqual(items, [run.pushed[tag].item]);
       assert.equal(items[0].tag, tag);
@@ -451,7 +451,7 @@ async function main() {
       const { statement, keyIds } = verifyEnvelope(JSON.parse(await readSignature(registry, first.index)), keyring);
       assert.deepEqual([statement.index, statement.release, keyIds], [first.index, '1.0.0', [key.keyId]]);
     }
-    for (const tag of ['jq-1.8.2-r1', 'node-26.13.1-r2']) assert.equal(await mirror.registry.digest(tag), await source.registry.digest(tag), tag);
+    for (const tag of ['jq-1.8.2-r1', 'node-26.13.1-r1']) assert.equal(await mirror.registry.digest(tag), await source.registry.digest(tag), tag);
     const published = await github.release('1.0.0');
     assert.equal(published.draft, false);
     const assets = { tools: await github.asset(published, TOOLS_ASSET), envelope: await github.asset(published, ENVELOPE_ASSET) };
@@ -522,7 +522,7 @@ async function main() {
     const second = await release('1.1.0', '## Bug Fixes\n\n* **jq:** republish 1.8.2 (r2)');
     assert.deepEqual(second.tools.tools.jq.map((i) => i.tag), ['jq-1.8.2-r2']);
     const entries = await readIndex(source.registry, '1.1.0-tools');
-    assert.deepEqual(entries.map((e) => e.tag).sort(), ['jq-1.8.2-r2', 'node-26.13.1-r2', 'node-26.14.0-r1']);
+    assert.deepEqual(entries.map((e) => e.tag).sort(), ['jq-1.8.2-r2', 'node-26.13.1-r1', 'node-26.14.0-r1']);
     assert.equal(second.signed.previous.version, '1.0.0');
     const previous = await github.release('1.0.0');
     assert.deepEqual(second.signed.previous.tools, parseToolsJson(await github.asset(previous, TOOLS_ASSET)), "the first release's tools.json");

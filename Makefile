@@ -6,7 +6,7 @@ help:  ## Show this help
 
 # Reinstalled only when the lock file changes.
 scripts/node_modules/.package-lock.json: scripts/package-lock.json
-	npm ci --prefix scripts
+	npm ci --ignore-scripts --prefix scripts
 
 .PHONY: install
 install: scripts/node_modules/.package-lock.json  ## Install the dependencies of scripts/
