@@ -191,7 +191,7 @@ The branch signs only with the test key, committed in `action/keys/` on the bran
 5. Wipe: GitHub releases and tags, GHCR package versions, mirror repositories (no consumer found in the `camunda` org).
 6. Test key: `gcloud kms keys versions get-public-key 1 --key infra-tools-index-test --keyring infra-tools-signing --location europe-west1 --project ci-30-162810`, committed as `action/keys/<keyId>.pem` with its keyId in `action/keys/test-keys.txt`; then the release tests R1 to R10.
 7. Before merge: remove the TEST WINDOW markers (`release.yml`, `reconcile.yml`, infra-core), the test key and its keyId, the branch's releases, tags, packages and records; reset the release-please manifest; set `action/min-release`; M3 rulesets; bind the prod key and switch `SIGNING_KEY_VERSIONS` to `infra-tools-index`.
-8. After merge: the shared repository branch `infra-1138-infra-tools-action` (`infra-global-github-actions.worktrees/`), synced with the merged action.
+8. After merge: the shared repository branch `infra-1138-infra-tools-action` (`infra-global-github-actions.worktrees/`), synced with the merged action. The action tests (`scripts/test/action.test.mjs`, `fake-registry.mjs`) stay in `camunda/infra-tools`: once the action moved, its CI checks out the shared repository at the synced commit and runs them there (P7).
 
 ### Order
 
