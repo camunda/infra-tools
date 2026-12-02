@@ -229,6 +229,20 @@ test('a rerun keeps the signature artifact already pushed: the sign job signs ag
   assert.ok(verifyEnvelope(JSON.parse(pushed), { [key.keyId]: key.publicKeyPem }));
 });
 
+// "Re-run failed jobs" reruns the publish job with the prepare job's outputs: the draft it expects is published already.
+test('a rerun of the publish job after the undraft step resumes the release it published', async () => {
+  await firstRelease();
+  const first = await release({ failAt: 'undraft' });
+  assert.deepEqual(failed(first), ['undraft']);
+  assert.equal(github.release('2.0.0').draft, false);
+  const expected = { version: first.prepared.release, draft: true };
+  const rerun = await publishRelease({ ...common(), expected, deployed: async (name) => site[name] ?? null });
+  assert.deepEqual(rerun.failures, []);
+  assert.deepEqual(rerun.resolve, ['release/drafts', 'release/undraft', 'release/latest', 'release/pages']);
+  for (const r of [registry, mirrors[0].registry]) assert.equal(await r.digest('latest'), first.prepared.index);
+  assert.deepEqual(Object.keys(rerun.pages).sort(), ['jq.json', 'node.json', 'release.json']);
+});
+
 test('the publish job publishes only the release in progress the prepare job found', async () => {
   await firstRelease();
   const prepared = await prepareRelease(common());

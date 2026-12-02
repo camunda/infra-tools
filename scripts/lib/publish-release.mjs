@@ -179,7 +179,7 @@ export async function attachRelease({ registry, mirrors = [], repository, github
 
 // The publish job, once the smoke test passed: expected, the release in progress the prepare job found ({ version, draft }; version
 // null without one).
-// - drafts: the release in progress, still the expected one;
+// - drafts: the release in progress, still the expected one (or the expected draft, published by an earlier attempt);
 // - undraft: its assets verified, then the draft published as the latest release, which creates its tag;
 // - latest: latest moved to its index on every mirror, then on registry;
 // - pages: the Renovate files of the Pages site (lib/release.mjs pagesFiles), returned as pages unless the site serves this
@@ -191,7 +191,9 @@ export async function publishRelease({ registry, mirrors = [], repository, githu
   let current;
   const drafts = async () => {
     current = releaseInProgress(await github.releases(), repository);
-    if (current?.version !== (version ?? undefined) || (current && current.draft !== expected.draft)) {
+    // The expected draft, published by an earlier attempt of this job: "Re-run failed jobs" keeps the prepare job's outputs.
+    const resumed = expected.draft && current && !current.draft && current.version === version;
+    if (current?.version !== (version ?? undefined) || (current && current.draft !== expected.draft && !resumed)) {
       const found = (r) => (r?.version ? `${r.draft ? 'draft' : 'published'} ${r.version}` : 'none');
       throw new Error(`the release in progress changed since the prepare job: ${found(current)}, expected ${found({ ...expected, version })}`);
     }
