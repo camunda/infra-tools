@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parseRecord, recordJson, recordPath } from './contract.mjs';
 import { parseToolDefinition } from './tool-definition.mjs';
 
 export const ROOT = fileURLToPath(new URL('../..', import.meta.url));
@@ -52,31 +53,22 @@ export async function readToolDefinition(name) {
   return parseToolDefinition(name, JSON.parse(await readFile(join(ROOT, 'tools', name, 'tool.json'), 'utf8')));
 }
 
-// The tool definition of a tool at a commit, such as the build commit of a tool image, fetched at depth 1 when the checkout
-// lacks it (the record job checks out main's tip only). Throws when it cannot be read.
-export async function readToolDefinitionAt(name, commit) {
-  const git = (args, options) => execFileSync('git', args, { cwd: ROOT, encoding: 'utf8', ...options });
-  try {
-    git(['cat-file', '-e', `${commit}^{commit}`], { stdio: 'ignore' });
-  } catch {
-    git(['fetch', '--no-tags', '--depth=1', 'origin', commit]);
-  }
-  return parseToolDefinition(name, JSON.parse(git(['show', `${commit}:tools/${name}/tool.json`])));
-}
-
 // Every tool of tools/, by folder name.
 export async function readToolNames() {
   return (await readdir(join(ROOT, 'tools'), { withFileTypes: true })).filter((e) => e.isDirectory()).map((e) => e.name).sort();
 }
 
-// Catalog entries of a tool (published/<tool>.json), [] before its first publication.
-export async function readCatalog(name) {
-  return JSON.parse((await readOptional(join(ROOT, 'published', `${name}.json`))) ?? '[]');
+// The record items of a tool (published/<tool>.json under root, the repository by default), [] before its first publication.
+// Throws when the record breaks the contract.
+export async function readRecord(name, root = ROOT) {
+  const json = await readOptional(join(root, recordPath(name)));
+  return json === undefined ? [] : parseRecord(name, json);
 }
 
-export async function writeCatalog(name, entries) {
-  await mkdir(join(ROOT, 'published'), { recursive: true });
-  await writeFile(join(ROOT, 'published', `${name}.json`), `${JSON.stringify(entries, null, 2)}\n`);
+// Writes the record items of a tool to published/<tool>.json under root (the repository by default).
+export async function writeRecord(name, items, root = ROOT) {
+  await mkdir(join(root, 'published'), { recursive: true });
+  await writeFile(join(root, recordPath(name)), recordJson(items));
 }
 
 // The JSON files of a folder, by file name, such as the failures of a run: [] when the folder is missing (nothing failed).

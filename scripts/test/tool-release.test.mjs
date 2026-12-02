@@ -1,9 +1,8 @@
 import assert from 'node:assert/strict';
-import { after, before, test } from 'node:test';
-import { Registry } from '../lib/registry.mjs';
+import { test } from 'node:test';
 import { parseToolDefinition } from '../lib/tool-definition.mjs';
-import { imageToolRelease, toolRelease } from '../lib/tool-release.mjs';
-import { FakeRegistry, TOKEN } from './fake-registry.mjs';
+import { pushedToolRelease, toolRelease } from '../lib/tool-release.mjs';
+import { recordItem } from './record-item.mjs';
 
 const java = parseToolDefinition('java', {
   source: { datasource: 'java-version' },
@@ -76,24 +75,14 @@ test('a plain tool is used through tools, ready to use; a tool-cache tool withou
   assert.match(cached, /\n {4}tool-cache: node@26\.13\.1\n# Then the setup-\* action of node, with its version input set to \$\{\{ fromJSON\(steps\.tools\.outputs\.versions\)\.node \}\}\n```\n/);
 });
 
-const fake = new FakeRegistry();
-before(() => fake.start());
-after(() => fake.stop());
-
-test('a tool release is tagged on the build commit its tool image carries; a tool image without one fails the run', async () => {
-  const registry = new Registry(fake.repository, { token: TOKEN, scheme: 'http' });
+test('the tool release of a pushed tool image comes from what its build wrote: record item, image digest and build commit', () => {
   const commit = 'fedcba9876543210fedcba9876543210fedcba98';
-  const recorded = { tool: 'maven', version: '3.9.16', line: '3.9', revision: 2, tag: 'maven-3.9.16-r2', upstream: null };
-  const layers = { 'linux/amd64': Buffer.from('amd64 layer'), 'linux/arm64': Buffer.from('arm64 layer') };
-  const { digest } = fake.addToolImage(recorded.tag, layers, { 'org.opencontainers.image.revision': commit });
-  const r = await imageToolRelease({ tool: maven, recorded, registry, repository: 'camunda/infra-tools' });
-  assert.equal(r.target_commitish, commit);
-  assert.equal(r.body.split('\n').at(-1), `Image \`${fake.repository}:maven-3.9.16-r2@${digest}\`, line \`3.9\`, revision 2, built from camunda/infra-tools@fedcba9.`);
-
-  fake.addToolImage('maven-3.9.15-r1', layers);
-  await assert.rejects(imageToolRelease({ tool: maven, recorded: { ...recorded, version: '3.9.15', revision: 1, tag: 'maven-3.9.15-r1' }, registry, repository: 'camunda/infra-tools' }), {
-    message: 'maven-3.9.15-r1: its tool image has no build commit (org.opencontainers.image.revision annotation), so no tool release; bump the revision of maven 3.9.15 in tools/maven/tool.json to build it again with one',
-  });
+  const item = recordItem(maven, '3.9.16', 2, '3.9');
+  const r = pushedToolRelease({ tool: maven, pushed: { item, index: 'sha256:index', commit }, upstream: 'https://maven.apache.org', image: 'ghcr.io/camunda/infra-tools', repository: 'camunda/infra-tools' });
+  assert.deepEqual([r.tag_name, r.target_commitish, r.name], ['maven-3.9.16-r2', commit, 'maven 3.9.16 (r2)']);
+  assert.match(r.body, /^maven 3\.9\.16, ready to use\. Upstream: https:\/\/maven\.apache\.org\n/);
+  assert.match(r.body, new RegExp(`\\| linux/arm64 \\| \`maven/3\\.9\\.16/arm64\` \\| \`${item.platforms['linux/arm64'].digest}\` \\| 0\\.0 MB \\|`));
+  assert.equal(r.body.split('\n').at(-1), 'Image `ghcr.io/camunda/infra-tools:maven-3.9.16-r2@sha256:index`, line `3.9`, revision 2, built from camunda/infra-tools@fedcba9.');
 });
 
 test('a tool release lists the platforms its tool image holds', () => {

@@ -1,28 +1,31 @@
 // Plan of one tool: every upstream version gets a decision, publish, wait or skip, with its reason, and the
 // upstream project link (its source repository, else its homepage, else null) for the tool releases.
+import { sameLayout } from './record.mjs';
 import { renovateLookup, versioningFor } from './renovate.mjs';
 import { archFolder, lineFor, parseDuration, PLATFORMS, revisionOf } from './tool-definition.mjs';
 import { compareVersions, sortVersions, tagFor } from './versions.mjs';
 
+// A version is published once its record (published/<tool>.json) has it: the plan reads git, never the registry (PLAN.md D3).
 // A version is published as soon as one platform has it upstream, with the platforms it has (ADR 0011): every planned
 // version has its platforms to build, and the ones upstream lacks (missing) with its upstream release date (released, null
-// without one), for the completeness check to report. Once published, a platform upstream adds is planned as the next revision
-// (the highest published one plus one): it builds only the platforms added and reuses the others from the tool image it replaces
-// (reuse, its tag). A manual revision above the highest published one builds every platform again.
-// lookup: Renovate's getPkgReleases or a stand-in. tags: the published tags of the registry. platformsOf(tag): the platforms of a
-// published tool image (Registry.toolImagePlatforms). retryDelays: the waits before each retry of a failed lookup. The plan
-// reads no GitHub state (ADR 0012): a version that fails is planned again on every run, until it builds or its line ignores
-// it (ignoredVersions).
-export async function planTool(tool, { lookup = renovateLookup, tags, platformsOf, now = Date.now(), retryDelays = LOOKUP_RETRY_DELAYS }) {
+// without one), for the completeness check to report. Once recorded, a platform upstream adds is planned as the next revision
+// (the recorded one plus one): it builds only the platforms added and reuses the others by the manifest digests of its record
+// item (reuse, its tag), unless the tool's install block changed since, which builds every platform again. A manual revision
+// above the recorded one builds every platform again.
+// lookup: Renovate's getPkgReleases or a stand-in. record: the tool's record items (parseRecord), [] before its first
+// publication. retryDelays: the waits before each retry of a failed lookup. The plan reads no GitHub state (ADR 0012): a
+// version that fails is planned again on every run, until it builds or the tool removes it (removed).
+export async function planTool(tool, { lookup = renovateLookup, record = [], now = Date.now(), retryDelays = LOOKUP_RETRY_DELAYS }) {
   const scheme = await versioningFor(tool.source);
   const { upstream, link } = await upstreamVersions(tool, lookup, retryDelays);
   const pinned = Object.values(tool.publish.lines).flatMap((line) => [...(line.versions ?? []), ...Object.keys(line.revisions ?? {})]);
   const notFound = pinned.filter((version) => !upstream.has(version));
   if (notFound.length) throw new Error(`${tool.name}: not found upstream: ${sortVersions(notFound).join(', ')}`);
+  const recorded = new Map(record.map((item) => [item.version, item]));
   const versions = [];
   for (const version of sortVersions(upstream.keys())) {
     const line = lineFor(tool, version);
-    let [decision, reason] = decide(line, version, scheme);
+    let [decision, reason] = decide(tool, line, version, scheme);
     // Some datasources (java-version, maven) give no release date: minAge cannot apply, and the reason says so.
     const released = Date.parse(upstream.get(version).releaseTimestamp);
     if (decision === 'publish' && reason === 'new') {
@@ -37,37 +40,36 @@ export async function planTool(tool, { lookup = renovateLookup, tags, platformsO
     const available = PLATFORMS.filter((p) => upstream.get(version).platforms.has(p));
     const missing = PLATFORMS.filter((p) => !available.includes(p));
     const waiting = missing.length ? { missing, released: Number.isNaN(released) ? null : new Date(released).toISOString() } : {};
-    const target = await nextTarget(tool, version, available, { tags, platformsOf });
+    const { added, replaces, ...target } = nextTarget(tool, version, available, recorded.get(version));
     if (target.published) versions.push({ version, decision: 'skip', reason: 'published', line: line.key, ...target.published, ...waiting });
     else {
-      if (target.reuse) reason = `adds ${target.platforms.join(', ')} to ${target.reuse}`;
+      if (added) reason = `adds ${added.join(', ')} to ${replaces}${target.reuse ? '' : ', every platform built again: its install block changed'}`;
       versions.push({ version, decision, reason, line: line.key, ...target, ...waiting });
     }
   }
   return { tool: tool.name, versions, upstream: link };
 }
 
-// What publishing a version takes, given the platforms upstream has it for (available) and its published tags (tags): its
-// revision and tag, the platforms to build, and the tool image to reuse the other platforms from (reuse, its tag) when only
-// platforms are added; or { published: { revision, tag, platforms } } when its highest published revision has every available
-// platform. A manual revision (revisions in its line) above the highest published one builds every available platform.
-async function nextTarget(tool, version, available, { tags, platformsOf }) {
-  const highest = highestRevision(tags, tool.name, version);
+// What publishing a version takes, given the platforms upstream has it for (available) and its record item (item, none before
+// its first publication): its revision and tag and the platforms to build; when it only adds platforms (added) to the recorded
+// tool image (replaces, its tag), also the tag whose other platforms it reuses (reuse), unless the install block changed since,
+// which builds every available platform; or { published: { revision, tag, platforms } } when the record item has every
+// available platform. A manual revision (revisions in its line) above the recorded one builds every available platform.
+function nextTarget(tool, version, available, item) {
+  const recorded = item?.revision ?? 0;
   const manual = revisionOf(tool, version);
-  if (manual > highest) return { revision: manual, tag: tagFor(tool.name, version, manual), platforms: available };
-  const tag = tagFor(tool.name, version, highest);
-  const platforms = await platformsOf(tag);
+  if (manual > recorded) return { revision: manual, tag: tagFor(tool.name, version, manual), platforms: available };
+  const platforms = Object.keys(item.platforms);
   const added = available.filter((p) => !platforms.includes(p));
-  if (!added.length) return { published: { revision: highest, tag, platforms } };
-  return { revision: highest + 1, tag: tagFor(tool.name, version, highest + 1), platforms: added, reuse: tag };
+  if (!added.length) return { published: { revision: recorded, tag: item.tag, platforms } };
+  const revision = Math.max(recorded + 1, manual);
+  const next = { revision, tag: tagFor(tool.name, version, revision), added, replaces: item.tag };
+  // Reused platforms keep their layers, and so the tool cache path they were built with.
+  return sameLayout(tool, item) ? { ...next, platforms: added, reuse: item.tag } : { ...next, platforms: available };
 }
 
-// The highest published revision of a tool version among the published tags (tags), 0 when none.
-export function highestRevision(tags, tool, version) {
-  const prefix = tagFor(tool, version, 0).slice(0, -1);
-  const revisions = [...tags].filter((t) => t.startsWith(prefix) && /^\d+$/.test(t.slice(prefix.length))).map((t) => Number(t.slice(prefix.length)));
-  return Math.max(0, ...revisions);
-}
+// The recorded revision of a tool version in its record items, 0 when not recorded.
+export const recordedRevision = (record, version) => record.find((item) => item.version === version)?.revision ?? 0;
 
 // Waits before each retry of a failed upstream lookup (ADR 0012): the plan fails only when the lookup keeps failing.
 const LOOKUP_RETRY_DELAYS = [2000, 4000, 8000];
@@ -113,13 +115,11 @@ async function upstreamVersions(tool, lookup, retryDelays) {
   return { upstream, link };
 }
 
-// A version's line rule, in order: no line, retired or ignored, pinned (no stability or minAge check), outside from,
-// unstable, then new.
-function decide(line, version, scheme) {
+// A version's rule, in order: removed (never built, recorded or not), no line, pinned (no stability or minAge check), outside
+// from, unstable, then new.
+function decide(tool, line, version, scheme) {
+  if (tool.removed.versions.includes(version)) return ['skip', 'removed'];
   if (!line) return ['skip', 'in no line'];
-  if (line.retired === 'all') return ['skip', 'line retired'];
-  if (line.retired?.includes(version)) return ['skip', 'retired'];
-  if (line.ignoredVersions?.includes(version)) return ['skip', 'ignored'];
   if (line.revisions?.[version]) return ['publish', `revision ${line.revisions[version]}`];
   if (line.versions?.includes(version)) return ['publish', 'pinned in versions'];
   if (!line.from) return ['skip', 'line stopped'];
