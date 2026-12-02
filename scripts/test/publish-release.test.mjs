@@ -12,7 +12,7 @@ import { verifyReleaseAssets } from '../lib/release.mjs';
 import { localSigners, signRelease } from '../lib/sign.mjs';
 import { FakeGitHub, PUSH_TOKEN, READ_TOKEN } from './fake-github.mjs';
 import { FakeRegistry, TOKEN } from './fake-registry.mjs';
-import { keyPair, keyringFiles, record, tempRepo, toolDefinition, toolImage } from './release-fixtures.mjs';
+import { keyPair, keyringFiles, record, releaseManifest, RELEASES_APP, tempRepo, toolDefinition, toolImage } from './release-fixtures.mjs';
 
 const REPOSITORY = 'camunda/infra-tools';
 const CHANGELOG = '## Features\n\n* **jq:** publish 1.8.1';
@@ -43,12 +43,13 @@ beforeEach(async () => {
 });
 after(() => Promise.all([ghcr.stop(), gar.stop(), github.stop(), ...repos.map((r) => r.remove())]));
 
-const common = () => ({ registry, mirrors, repository: REPOSITORY, github: new GitHub(REPOSITORY, { token: PUSH_TOKEN, api: github.url, retryDelays: [0] }), git: repo.git });
+// The prepare job runs from main, the branch of the temporary repository.
+const common = () => ({ registry, mirrors, repository: REPOSITORY, github: new GitHub(REPOSITORY, { token: PUSH_TOKEN, api: github.url, retryDelays: [0] }), git: repo.git, branch: 'main', app: RELEASES_APP });
 
-// Release X.Y.Z of files committed (records, tool definitions), drafted by release-please at that commit.
+// Release X.Y.Z of files committed (records, tool definitions) by its release PR, drafted by release-please at that commit.
 async function draft(version, files) {
-  const target = await repo.commit(files);
-  github.addRelease({ tag_name: version, draft: true, target_commitish: target, body: CHANGELOG });
+  const target = await repo.commit({ ...files, ...releaseManifest(version) });
+  github.addRelease({ tag_name: version, draft: true, target_commitish: target, body: CHANGELOG, author: { login: RELEASES_APP } });
   return target;
 }
 
@@ -69,7 +70,7 @@ async function release({ failAt } = {}) {
   let attached;
   if (prepared.draft) {
     const readOnly = new GitHub(REPOSITORY, { token: READ_TOKEN, api: github.url, retryDelays: [0] });
-    const signed = await signRelease({ github: readOnly, git: repo.git, version: prepared.release, target: prepared.target, expect: prepared.index, signers: localSigners([key.privateKeyPem]) });
+    const signed = await signRelease({ github: readOnly, git: repo.git, version: prepared.release, target: prepared.target, branch: 'main', expect: prepared.index, signers: localSigners([key.privateKeyPem]) });
     attached = await attachRelease({ ...common(), version: prepared.release, signed: { tools: signed.toolsBytes, envelope: envelopeBytes(signed.envelope) }, failAt });
     if (attached.failures.length) return { prepared, attached };
   }
@@ -227,6 +228,21 @@ test('a rerun keeps the signature artifact already pushed: the sign job signs ag
   assert.deepEqual(await readSignature(mirrors[0].registry, digest), pushed);
   assert.deepEqual(github.asset('2.0.0', 'index.envelope.json'), pushed);
   assert.ok(verifyEnvelope(JSON.parse(pushed), { [key.keyId]: key.publicKeyPem }));
+});
+
+test('the prepare job refuses a draft another account created, or one at a commit outside the branch it runs from', async () => {
+  const earlier = await repo.commit({}, 'chore: before the release PR');
+  await firstRelease();
+  github.release('2.0.0').author = { login: 'mallory' };
+  const forged = await prepareRelease(common());
+  assert.deepEqual(failed({ forged }), ['drafts']);
+  assert.match(forged.failures[0].errors.drafts, /^draft release 2\.0\.0 \(id \d+\) was created by mallory, not infra-releases\[bot\]/);
+  github.release('2.0.0').author = { login: RELEASES_APP };
+  const elsewhere = await prepareRelease({ ...common(), branch: earlier });
+  assert.deepEqual(failed({ elsewhere }), ['drafts']);
+  assert.match(elsewhere.failures[0].errors.drafts, /^release 2\.0\.0 at [0-9a-f]{40}: not in the history of [0-9a-f]{40}/);
+  assert.deepEqual([...writes(), ...github.writes], []);
+  assert.equal(github.release('2.0.0').draft, true);
 });
 
 // "Re-run failed jobs" reruns the publish job with the prepare job's outputs: the draft it expects is published already.

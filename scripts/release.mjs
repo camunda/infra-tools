@@ -2,8 +2,9 @@
 //          [--mirror <name>=<user>@<registry>/<repository>]... [--out <dir>] [job options]
 //        node release.mjs report <step> --out <file> [--release <X.Y.Z>] [--error <text>]
 // The release jobs of release.yml that run with npm (lib/publish-release.mjs), each resumable (PLAN.md D8):
-// - prepare: builds the index of the draft release-please created, checks its new tool images on --image, copies them and the
-//   index to each --mirror and pushes the index to --image; writes tools.json to --out;
+// - prepare --branch <ref> --releases-app <login>: checks the draft release-please created (created by the Releases App, <login>,
+//   at a target in the history of <ref>, origin/<the run's branch>, that may release it), builds its index, checks its new tool
+//   images on --image, pushes the index to --image, copies them and the index to each --mirror; writes tools.json to --out;
 // - attach --release <X.Y.Z> --signed <dir>: pushes the signature artifact of the sign job's output (dir: tools.json and
 //   index.envelope.json, from scripts/sign.mjs) to every registry, attaches both to the draft and writes its notes;
 // - publish [--release <X.Y.Z> [--draft]] --pages-url <url>: publishes the release in progress the prepare job found (a draft with
@@ -30,6 +31,7 @@ import { ENVELOPE_ASSET, TOOLS_ASSET } from './lib/release.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const USAGE = `usage: node release.mjs prepare|attach|publish --image <registry>/<repository> --repository <owner>/<name> [--mirror <name>=<user>@<registry>/<repository>]... [--out <dir>]
+         prepare --branch <ref> --releases-app <login>
          attach --release <X.Y.Z> --signed <dir>
          publish [--release <X.Y.Z> [--draft]] --pages-url <url>
        node release.mjs report <step> --out <file> [--release <X.Y.Z>] [--error <text>]`;
@@ -44,6 +46,8 @@ const { values, positionals } = parseArgs({
     release: { type: 'string' },
     draft: { type: 'boolean', default: false },
     signed: { type: 'string' },
+    branch: { type: 'string' },
+    'releases-app': { type: 'string' },
     'pages-url': { type: 'string' },
     error: { type: 'string' },
   },
@@ -58,6 +62,7 @@ if (job === 'report') {
 }
 const JOBS = ['prepare', 'attach', 'publish'];
 if (!JOBS.includes(job) || !values.image || !values.repository) throw new Error(USAGE);
+if (job === 'prepare' && (!values.branch || !values['releases-app'])) throw new Error(USAGE);
 if (job === 'attach' && (!values.release || !values.signed)) throw new Error(USAGE);
 if (job === 'publish' && !values['pages-url']) throw new Error(USAGE);
 const out = values.out ?? join(ROOT, 'build/out/release');
@@ -100,7 +105,7 @@ const outputs = {};
 const summary = [];
 let outcome;
 if (job === 'prepare') {
-  const { release, draft, target, tools, index, failures, resolve } = await prepareRelease(common);
+  const { release, draft, target, tools, index, failures, resolve } = await prepareRelease({ ...common, branch: values.branch, app: values['releases-app'] });
   Object.assign(outputs, { release: release ?? '', draft: String(draft), target: target ?? '', index: index ?? '' });
   if (tools) await writeFile(join(out, TOOLS_ASSET), toolsJsonBytes(tools));
   outcome = { failures, resolve, text: !release ? 'No release yet.' : draft ? `Release ${release}: index ${index} pushed to every registry.` : `No draft: release ${release} is published.` };

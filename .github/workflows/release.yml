@@ -160,8 +160,10 @@ jobs:
         echo "::add-mask::${password}"
         echo "password=${password}" >>"${GITHUB_OUTPUT}"
 
-    # Without a draft, only finds the release in progress. Writes the failure report of each failed step, and the failure issue
-    # scopes of those that passed; a step cut by the timeout leaves its report.
+    # Without a draft, only finds the release in progress. A draft must be release-please's (created with the Releases App's
+    # token, whose login the token step gives), at a commit of the run's branch, as fetched above, whose release-please manifest
+    # names it, above every published release. Writes the failure report of each failed step, and the failure issue scopes of
+    # those that passed; a step cut by the timeout leaves its report.
     - name: Prepare the release
       id: release
       timeout-minutes: 30
@@ -171,9 +173,11 @@ jobs:
         MIRROR_TOKEN_ECR: ${{ steps.ecr.outputs.password }}
         MIRROR_TOKEN_GAR: ${{ steps.gar.outputs.access_token }}
         REPOSITORY: ${{ github.repository }}
+        RELEASES_APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
       run: |
         read -ra mirrors <<<"${MIRRORS}"
-        node scripts/release.mjs prepare --image "${IMAGE}" --repository "${REPOSITORY}" --out "${OUT}/prepare" "${mirrors[@]/#/--mirror=}"
+        node scripts/release.mjs prepare --image "${IMAGE}" --repository "${REPOSITORY}" --out "${OUT}/prepare" "${mirrors[@]/#/--mirror=}" \
+          --branch "origin/${GITHUB_REF_NAME}" --releases-app "${RELEASES_APP_SLUG}[bot]"
 
     - name: Upload the failure reports
       if: ${{ !cancelled() }}
@@ -228,7 +232,9 @@ jobs:
 
     # SIGNING_KEY_VERSIONS: the active key versions, space-separated, each
     # projects/<project>/locations/<location>/keyRings/<ring>/cryptoKeys/<key>/cryptoKeyVersions/<n>, optionally followed by
-    # =<keyId> to take its public key from action/keys/<keyId>.pem instead of KMS. Two during a rotation: both sign (D14).
+    # =<keyId> to take its public key from action/keys/<keyId>.pem instead of KMS. Two during a rotation: both sign (D14). The
+    # prepare job's outputs are not trusted: sign.mjs checks on its own that the target is a commit of the run's branch, as this
+    # job's checkout fetched it, that may release RELEASE.
     - name: Sign the index
       env:
         GITHUB_TOKEN: ${{ github.token }} # the previous release's assets
@@ -240,8 +246,8 @@ jobs:
         INDEX: ${{ needs.prepare.outputs.index }}
       run: |
         read -ra keys <<<"${KEY_VERSIONS}"
-        node scripts/sign.mjs --repository "${REPOSITORY}" --release "${RELEASE}" --target "${TARGET}" --expect "${INDEX}" \
-          --out "${OUT}/signed" "${keys[@]/#/--kms-key=}"
+        node scripts/sign.mjs --repository "${REPOSITORY}" --release "${RELEASE}" --target "${TARGET}" --branch "origin/${GITHUB_REF_NAME}" \
+          --expect "${INDEX}" --out "${OUT}/signed" "${keys[@]/#/--kms-key=}"
 
     - name: Upload the signature
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

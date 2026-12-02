@@ -90,6 +90,12 @@ export function keyPair() {
   return { privateKey, privateKeyPem: privateKey.export({ type: 'pkcs8', format: 'pem' }), publicKeyPem, keyId: keyIdOf(publicKeyPem) };
 }
 
+// The release-please manifest file naming version, as the merge of its release PR holds it.
+export const releaseManifest = (version) => ({ '.github/config/.release-please-manifest.json': { '.': version } });
+
+// The login of the Releases App, whose token release-please creates the drafts with.
+export const RELEASES_APP = 'infra-releases[bot]';
+
 // The keyring files of keys (action/keys/<keyId>.pem).
 export const keyringFiles = (...keys) => Object.fromEntries(keys.map((k) => [`action/keys/${k.keyId}.pem`, k.publicKeyPem]));
 

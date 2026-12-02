@@ -5,6 +5,8 @@ import { after, test } from 'node:test';
 import { indexOf, parseToolsJson, toolsJson } from '../lib/contract.mjs';
 import {
   buildReleaseTools,
+  checkDraftAuthor,
+  checkReleaseTarget,
   draftRelease,
   keyringAt,
   newEntries,
@@ -16,7 +18,7 @@ import {
   releaseTools,
   verifyReleaseAssets,
 } from '../lib/release.mjs';
-import { keyPair, keyringFiles, record, signedAssets, tempRepo, toolDefinition, versionItem } from './release-fixtures.mjs';
+import { keyPair, keyringFiles, record, releaseManifest, RELEASES_APP, signedAssets, tempRepo, toolDefinition, versionItem } from './release-fixtures.mjs';
 
 const repos = [];
 after(() => Promise.all(repos.map((r) => r.remove())));
@@ -62,6 +64,39 @@ test('the release in progress is the draft, else the latest published release, a
   assert.deepEqual(releaseInProgress([published('1.1.0'), draft], 'o/r'), { version: '1.2.0', release: draft, draft: true, ref: 'abc' });
   assert.deepEqual(releaseInProgress([published('1.0.0'), published('1.1.0')], 'o/r'), { version: '1.1.0', release: published('1.1.0'), draft: false, ref: 'refs/tags/1.1.0' });
   assert.equal(releaseInProgress([published('jq-1.8.1-r1')], 'o/r'), null);
+});
+
+test('a release is built and signed only at a commit of its branch whose manifest names it, above every published release', async () => {
+  const r = await repo();
+  const earlier = await r.commit(releaseManifest('2.0.0'));
+  const target = await r.commit(releaseManifest('2.1.0'));
+  const releases = [published('2.0.0'), published('2.1.0', { draft: true }), published('jq-1.8.2-r1')];
+  checkReleaseTarget(r.git, releases, { version: '2.1.0', target, branch: 'main' });
+  // A draft aimed at a commit the branch does not hold, as one of another branch.
+  assert.throws(() => checkReleaseTarget(r.git, releases, { version: '2.1.0', target, branch: earlier }), {
+    message: `release 2.1.0 at ${target}: not in the history of ${earlier}: a release is built from reviewed commits only`,
+  });
+  assert.throws(() => checkReleaseTarget(r.git, releases, { version: '2.2.0', target, branch: 'main' }), {
+    message: `release 2.2.0 at ${target}: .github/config/.release-please-manifest.json names 2.1.0, not 2.2.0: not the merge of its release PR`,
+  });
+  const without = await r.commit({ '.github/config/.release-please-manifest.json': null });
+  assert.throws(() => checkReleaseTarget(r.git, releases, { version: '2.1.0', target: without, branch: 'main' }), /names no version, not 2\.1\.0/);
+  assert.throws(() => checkReleaseTarget(r.git, [published('2.1.0'), published('2.0.0')], { version: '2.1.0', target, branch: 'main' }), {
+    message: `release 2.1.0 at ${target}: not above 2.1.0, the highest published release: a release number is never reused`,
+  });
+  // By number, not as text.
+  const nine = await r.commit(releaseManifest('2.9.0'));
+  assert.throws(() => checkReleaseTarget(r.git, [published('2.10.0')], { version: '2.9.0', target: nine, branch: 'main' }), /not above 2\.10\.0/);
+});
+
+test("a draft is release-please's only when the Releases App created it", () => {
+  const draft = published('2.1.0', { id: 7, draft: true, author: { login: RELEASES_APP } });
+  checkDraftAuthor(draft, RELEASES_APP);
+  assert.throws(() => checkDraftAuthor({ ...draft, author: { login: 'mallory' } }, RELEASES_APP), {
+    message: 'draft release 2.1.0 (id 7) was created by mallory, not infra-releases[bot]: delete it unless release-please created it',
+  });
+  assert.throws(() => checkDraftAuthor({ ...draft, author: undefined }, RELEASES_APP), /created by nobody known/);
+  assert.throws(() => checkDraftAuthor(draft, ''), { message: 'no Releases App login to check the draft against' });
 });
 
 test('the first signed release is built from every record, minus the removed versions (bootstrap)', async () => {
