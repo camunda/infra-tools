@@ -10,9 +10,6 @@ const ACCEPT = [
   'application/vnd.docker.distribution.manifest.v2+json',
 ].join(', ');
 
-// tagExists(tag) of checkCatalogTags against the tags of registry (Registry.exists).
-export const tagExists = (registry) => (tag) => registry.exists(tag);
-
 export class Registry {
   // repository: <registry>/<name>, e.g. ghcr.io/camunda/infra-tools.
   // user: token exchange user name. scheme: http for tests only. retryDelays: the waits before each retry of a transient error.

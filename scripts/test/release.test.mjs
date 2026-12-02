@@ -7,7 +7,6 @@ import {
   buildReleaseTools,
   draftRelease,
   keyringAt,
-  latestReleaseVersion,
   newEntries,
   pagesFiles,
   previousRelease,
@@ -28,15 +27,6 @@ const repo = async () => {
 };
 const versions = (tools) => Object.entries(tools.tools).flatMap(([tool, items]) => items.map((i) => `${tool} ${i.version} r${i.revision}`));
 const published = (tag, extra = {}) => ({ id: tag.length, name: tag, tag_name: tag, target_commitish: 'main', draft: false, prerelease: false, ...extra });
-
-test('the latest release is the X.Y.Z of the latest published GitHub release; none, or a tool release marked latest, fails', () => {
-  assert.equal(latestReleaseVersion({ tag_name: '1.1.0' }), '1.1.0');
-  // GET /releases/latest is a 404 (null) before the first release is published.
-  assert.throws(() => latestReleaseVersion(null), { message: 'no published release: GitHub has no latest release' });
-  assert.throws(() => latestReleaseVersion({ tag_name: 'maven-3.9.16-r1' }), {
-    message: 'the latest GitHub release maven-3.9.16-r1 is not a release X.Y.Z: mark the latest X.Y.Z as latest',
-  });
-});
 
 test('the draft release is the only draft; tool releases and published releases are not drafts', () => {
   assert.equal(draftRelease([published('1.1.0'), published('maven-3.9.16-r1')], 'camunda/infra-tools'), null);

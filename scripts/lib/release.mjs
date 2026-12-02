@@ -13,15 +13,6 @@ export const RELEASE_VERSION = /^\d+\.\d+\.\d+$/;
 export const TOOLS_ASSET = 'tools.json';
 export const ENVELOPE_ASSET = 'index.envelope.json';
 
-// The version X.Y.Z of the latest published release, the one the action tests and the release notes preview read, from GitHub's
-// latest release (GET /releases/latest, null when missing): never a draft, so never an index pushed before its release is
-// published. Tool releases are never marked latest. Throws when there is none.
-export function latestReleaseVersion(release) {
-  if (!release) throw new Error('no published release: GitHub has no latest release');
-  if (!RELEASE_VERSION.test(release.tag_name)) throw new Error(`the latest GitHub release ${release.tag_name} is not a release X.Y.Z: mark the latest X.Y.Z as latest`);
-  return release.tag_name;
-}
-
 // The release to publish: the one draft release-please created, null when every release is published. Tool releases are never
 // drafts. A second draft, or a draft whose tag name is not X.Y.Z, throws instead of being skipped: GitHub resets the tag name of
 // a draft updated without it to untagged-<hash>, and publishing that draft would create that tag.
