@@ -28,12 +28,12 @@ export const TOOLS = {
 };
 
 // A tool image layer: opt/hostedtoolcache/<cache folder>/<folder version>/<arch>, marked complete, as build/tool.Dockerfile
-// makes it, holding bin/<command> printing `<banner> <version>`, and a file outside that folder the action must not extract.
+// makes it, holding bin/<command> printing `<banner> <version>` (`v<version>` with --version or -v, which setup-node runs), and a file outside that folder the action must not extract.
 export async function toolLayer(dir, { cacheFolder, folderVersion, archFolder, command, banner }) {
   const root = join(dir, `${cacheFolder}-${folderVersion}-${archFolder}`);
   const home = join(root, 'opt/hostedtoolcache', cacheFolder, folderVersion, archFolder);
   await mkdir(join(home, 'bin'), { recursive: true });
-  await writeFile(join(home, 'bin', command), `#!/bin/sh\necho "${banner} ${folderVersion}"\n`);
+  await writeFile(join(home, 'bin', command), `#!/bin/sh\ncase "$1" in --version | -v) echo "v${folderVersion}" ;; *) echo "${banner} ${folderVersion}" ;; esac\n`);
   await chmod(join(home, 'bin', command), 0o755);
   await writeFile(`${home}.complete`, '');
   await writeFile(join(root, 'opt/hostedtoolcache/stray'), '');

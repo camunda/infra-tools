@@ -220,7 +220,7 @@ test('node: a signature by a pinned key that has expired fails the build', async
 test('node: a signed message in place of the detached signature fails the build', async () => {
   const tarball = await nodeTarball('tampered');
   const signature = await sign(signers.pinned, release.shasums, { clear: true });
-  await failsWithoutInstalling(await node({ tarball, shasums: listing(tarball), signature }), /verify-gpg: .*not a detached signature/);
+  await failsWithoutInstalling(await node({ tarball, shasums: listing(tarball), signature }), /verify-gpg: .*(not a detached signature|not allowed in detached signature)/); // gpgv 2.2 and 2.4 word it differently
 });
 
 test('node: a tarball that the signed SHASUMS256.txt does not list fails the build', async () => {
