@@ -297,18 +297,21 @@ verify_signature() {
   release="${s_release}"
 }
 
-# Resolves the index once (D11): its reference read from the mirror, else or on failure from the source registry, its bytes
-# hashed, its signature checked. A mirror failure, a failed check included, falls back to the source registry, asked for the
-# digest the mirror served when it served one, never the tag again; the source must pass the same checks.
+# Resolves the index (D11): its reference read from the mirror, else or on failure from the source registry, its bytes hashed,
+# its signature checked. A mirror failure, a failed check included (a forged signature, an unknown key, bad bytes), falls back
+# to the source registry, asked for the reference of the input, tag or digest, not for the digest the mirror served: a mirror
+# that moved its tag to a forged index costs a warning, not the install. The source must pass the same checks, else the step
+# fails. Every read after this one is by the digest it resolved.
 resolve() {
   local started
   group "index ${INDEX}"
   started="$(now_ms)"
   if [[ -n "${mirror_repo}" ]] && ! { login "${mirror_repo}" && read_index "${reference}" && verify_signature; }; then
     mirror_failed
+    index_digest=""
     group "index ${INDEX}"
   fi
-  if [[ -z "${mirror_repo}" ]] && ! { login "${source_repo}" && read_index "${index_digest:-${reference}}" && verify_signature; }; then
+  if [[ -z "${mirror_repo}" ]] && ! { login "${source_repo}" && read_index "${reference}" && verify_signature; }; then
     fail "${why}"
   fi
   echo "index: $(($(now_ms) - started)) ms"

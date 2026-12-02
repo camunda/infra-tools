@@ -553,7 +553,7 @@ async function main() {
     assert.equal(kept.outputs.versions, '{"node":"26.14.0"}');
   });
 
-  await scenario('E7', 'tampering: a mirror failing a check falls back to the source by digest; a tampered source fails', async () => {
+  await scenario('E7', 'tampering: a mirror index failing a check falls back to the source by tag, a bad blob by digest; a tampered source fails', async () => {
     const index = third.index;
     const signature = await readSignature(mirror.registry, index);
     const unknown = testKey();
@@ -562,28 +562,33 @@ async function main() {
     const selectors = { tools: 'jq', toolCache: 'node@26' };
     const noSignature = (digest) => mirrorFailed(`the index ${digest} has no valid signature from a key of this action`);
 
+    // An index that fails a check on the mirror sends the action to ghcr.io for the tag it asked for, latest, read once; then by
+    // digest.
+    const fromSource = (result, label) => {
+      assert.equal(result.status, 0, result.log);
+      assert.match(result.log, /^jq: 1\.8\.2 installed .* from ghcr\.io -> /m);
+      assert.deepEqual(tagReads(toSource(result.requests)), [`GET ghcr.io/v2/${REPOSITORY}/manifests/latest`], label);
+      assert.equal(result.figures[0].index, index);
+      assert.equal(inLinux(result.toolCache, ['/opt/hostedtoolcache/jq/1.8.2/arm64/bin/jq', '--version']).trim(), 'jq-1.8.2');
+    };
+
     // latest's index signed with an unknown key on the mirror: ghcr.io serves the same index, signed.
     await pushSignature(mirror.registry, index, await signedByUnknown(third.tools, index));
     let result = await action('e7-unknown-key', selectors);
-    assert.equal(result.status, 0, result.log);
     assert.ok(result.log.includes(noSignature(index)), result.log);
-    assert.match(result.log, /^jq: 1\.8\.2 installed .* from ghcr\.io -> /m);
-    assert.deepEqual(tagReads(toSource(result.requests)), [], 'ghcr.io is read by digest only');
-    assert.ok(toSource(result.requests).includes(`GET ghcr.io/v2/${REPOSITORY}/manifests/${index}`), result.requests.join('\n'));
-    assert.equal(result.figures[0].index, index);
+    fromSource(result, 'unknown key');
     await pushSignature(mirror.registry, index, signature);
 
-    // latest moved on the mirror to another index, signed with an unknown key: ghcr.io is asked for that digest, which it lacks.
+    // Only the mirror's latest forged, moved to another index signed with an unknown key: the action installs ghcr.io's latest,
+    // never looking the forged digest up.
     const forged = toolsJson('6.6.6', { ...third.tools.tools, jq: third.tools.tools.jq.map((i) => ({ ...i, line: 'forged' })) });
     const { digest: forgedIndex } = await pushIndex(mirror.registry, forged);
     await pushSignature(mirror.registry, forgedIndex, await signedByUnknown(forged, forgedIndex));
     await moveTag(mirror.registry, 'latest', forgedIndex);
     result = await action('e7-forged-latest', selectors);
-    assert.notEqual(result.status, 0, result.log);
     assert.ok(result.log.includes(noSignature(forgedIndex)), result.log);
-    assert.ok(result.log.includes(`::error::infra-tools: no index ${SOURCE}@${forgedIndex}`), result.log);
-    assert.deepEqual(tagReads(toSource(result.requests)), [], 'ghcr.io is never asked for the tag');
-    assert.deepEqual(await readdir(result.toolCache), []);
+    fromSource(result, 'forged latest');
+    assert.deepEqual(toSource(result.requests).filter((r) => r.includes(forgedIndex.slice(7))), [], 'ghcr.io is never asked for the forged index');
     await moveTag(mirror.registry, 'latest', index);
 
     // A wrong jq layer on the mirror: from ghcr.io by digest; on ghcr.io too: the action fails.
