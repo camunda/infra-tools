@@ -102,15 +102,12 @@ jobs:
       with:
         persist-credentials: false
 
+    # No npm package: build.mjs loads none (PLAN.md A18).
     - name: Set up Node.js
       uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       with:
         node-version-file: .tool-versions
-        cache: npm
-        cache-dependency-path: scripts/package-lock.json
-
-    - name: Install dependencies
-      run: npm ci --ignore-scripts --prefix scripts
+        package-manager-cache: false
 
     - name: Set up QEMU
       uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0

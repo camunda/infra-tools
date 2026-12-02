@@ -13,8 +13,12 @@ import { recordItem } from './record-item.mjs';
 
 const CHECK = fileURLToPath(new URL('../check-records.sh', import.meta.url));
 
-const node = parseToolDefinition('node', { source: { datasource: 'node-version' }, publish: { lines: { 26: { from: '26.13.1' } } } });
-const jq = parseToolDefinition('jq', { source: { datasource: 'github-releases' }, publish: { lines: { 1: { from: '1.8.2' } } }, install: { addToPath: 'bin' } });
+const definitions = {
+  node: { source: { datasource: 'node-version' }, publish: { lines: { 26: { from: '26.13.1' } } } },
+  jq: { source: { datasource: 'github-releases' }, publish: { lines: { 1: { from: '1.8.2' } } }, install: { addToPath: 'bin' } },
+};
+const node = parseToolDefinition('node', definitions.node);
+const jq = parseToolDefinition('jq', definitions.jq);
 const recorded = recordItem(node, '26.13.1', 1, '26');
 
 let work;
@@ -25,8 +29,10 @@ beforeEach(async () => {
   work = await mkdtemp(join(tmpdir(), 'infra-tools-check-records-'));
   repo = join(work, 'repo');
   artifact = join(work, 'artifact');
-  await mkdir(join(repo, 'tools/node'), { recursive: true });
-  await mkdir(join(repo, 'tools/jq'), { recursive: true });
+  for (const [name, definition] of Object.entries(definitions)) {
+    await mkdir(join(repo, 'tools', name), { recursive: true });
+    await writeFile(join(repo, 'tools', name, 'tool.json'), `${JSON.stringify(definition)}\n`);
+  }
   await mkdir(join(repo, 'published'), { recursive: true });
   await writeFile(join(repo, 'published/node.json'), recordJson([recorded]));
   await mkdir(artifact);
@@ -152,4 +158,37 @@ test('a record that drops, lowers or changes a recorded version is rejected: rec
 test('a record of a tool the repository does not have is rejected', async () => {
   await files({ 'published/gcloud.json': [recordItem({ ...jq, name: 'gcloud' }, '550.0.0', 1, '*')] });
   rejected(check(), 'published/gcloud.json: unknown tool gcloud');
+});
+
+// The plan and the build never write another layout: a forged record would install a tool elsewhere, or put a folder on PATH.
+test('a new item laid out otherwise than its tool definition says is rejected; recorded items keep the layout they had', async () => {
+  const item = recordItem(jq, '1.8.3', 1, '1');
+  const amd64 = item.platforms['linux/amd64'];
+  await files({
+    'published/node.json': [
+      { ...recorded },
+      { ...recordItem(node, '26.14.0', 1, '26'), cacheFolder: 'jq' },
+      { ...recordItem(node, '26.14.1', 1, '26'), addToPath: 'bin' },
+    ],
+    'published/jq.json': [{ ...item, addToPath: 'bin/../..' }, { ...recordItem(jq, '1.8.4', 1, '1'), addToPath: 'sbin' }, { ...recordItem(jq, '1.8.5', 1, '1'), platforms: { 'linux/amd64': { ...amd64, archFolder: 'arm64' } } }],
+  });
+  rejected(
+    check(),
+    'published/node.json: node 26.14.0: cacheFolder "jq" is not "node", as tools/node/tool.json says',
+    'published/node.json: node 26.14.1: addToPath "bin" is not null, as tools/node/tool.json says',
+    'published/jq.json: jq 1.8.3: invalid addToPath',
+  );
+  await rm(join(artifact, 'published/node.json'));
+  await files({ 'published/jq.json': [{ ...recordItem(jq, '1.8.4', 1, '1'), addToPath: 'sbin' }, { ...recordItem(jq, '1.8.5', 1, '1'), platforms: { 'linux/amd64': { ...amd64, archFolder: 'arm64' } } }] });
+  rejected(
+    check(),
+    'published/jq.json: jq 1.8.4: addToPath "sbin" is not "bin", as tools/jq/tool.json says',
+    'published/jq.json: jq 1.8.5 linux/amd64: archFolder "arm64" is not "x64", as tools/jq/tool.json says',
+  );
+  // An install change since: items recorded before it keep their layout.
+  await writeFile(join(repo, 'tools/node/tool.json'), `${JSON.stringify({ ...definitions.node, install: { cacheFolder: 'nodejs' } })}\n`);
+  await rm(join(artifact, 'published'), { recursive: true });
+  const moved = parseToolDefinition('node', { ...definitions.node, install: { cacheFolder: 'nodejs' } });
+  await files({ 'published/node.json': [recorded, recordItem(moved, '26.14.0', 1, '26')] });
+  assert.deepEqual(check(), { status: 0, stdout: 'published/node.json\n', errors: [] });
 });
