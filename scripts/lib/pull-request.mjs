@@ -1,8 +1,8 @@
 // Pull request checks: what a PR changing tools or their build would publish, before it is merged.
 import { mergeCatalog } from './catalog.mjs';
 import { highestRevision, planTool } from './plan.mjs';
-import { buildIndex, releaseNotes } from './release.mjs';
-import { isRetired, PLATFORMS } from './tool-definition.mjs';
+import { releaseNotes } from './release.mjs';
+import { archOf, isRetired, PLATFORMS } from './tool-definition.mjs';
 import { compareVersions, majorOf } from './versions.mjs';
 
 // Files every tool version is built or tested with (build/docker-bake.hcl, scripts/build.mjs).
@@ -101,6 +101,67 @@ export async function checkPullRequest({ tools, baseTools, changedFiles, plan: p
   }
   const after = buildIndex({ tools, catalogs: nextCatalogs, previousIndex, layers });
   return { builds, errors, warnings, notes: releaseNotes({ previousVersion, repository, before: previousIndex, after }) };
+}
+
+// The catalog index the release built before PLAN.md D7, kept here for the preview until the PR check builds on the records.
+// One tool version, and one tool version on one platform.
+const versionKey = (e) => `${e.tool}|${e.version}`;
+const keyOf = (e) => `${e.platform}|${versionKey(e)}`;
+
+// Index = previous index + catalog entries − retired versions. layers maps each catalog tag to its layer per platform
+// ({ 'linux/amd64': { digest, size, mediaType } }): a tool image holds the platforms upstream had when it was built.
+// Throws when a catalog version lost its tag or a layer of its platforms, or when a layer changed without a higher revision
+// (published tool images never change).
+function buildIndex({ tools, catalogs, previousIndex, layers }) {
+  const merged = new Map(previousIndex.map((e) => [keyOf(e), e]));
+  const retired = new Set();
+  const errors = [];
+  for (const tool of tools) {
+    for (const entry of catalogs[tool.name] ?? []) {
+      if (entry.retired || isRetired(tool, entry.version)) {
+        retired.add(versionKey({ tool: tool.name, version: entry.version }));
+        continue;
+      }
+      const name = `${tool.name} ${entry.version}`;
+      const tagLayers = layers[entry.tag];
+      if (!tagLayers) {
+        errors.push(`${name}: tag ${entry.tag} not found`);
+        continue;
+      }
+      for (const platform of entry.platforms ?? PLATFORMS) {
+        const layer = tagLayers[platform];
+        if (!layer) {
+          errors.push(`${name}: tag ${entry.tag} has no layer for ${platform}`);
+          continue;
+        }
+        const indexEntry = {
+          platform,
+          tool: tool.name,
+          version: entry.version,
+          line: entry.line,
+          folderVersion: entry.folderVersion,
+          revision: entry.revision,
+          tag: entry.tag,
+          cacheFolder: entry.cacheFolder,
+          archFolder: entry.archFolders[archOf(platform)],
+          addToPath: entry.addToPath,
+          digest: layer.digest,
+          size: layer.size,
+          mediaType: layer.mediaType,
+        };
+        const old = merged.get(keyOf(indexEntry));
+        if (old && old.digest !== indexEntry.digest && indexEntry.revision <= old.revision) {
+          errors.push(`${name} (${platform}): layer changed without a higher revision (r${old.revision} → r${indexEntry.revision})`);
+          continue;
+        }
+        merged.set(keyOf(indexEntry), indexEntry);
+      }
+    }
+  }
+  if (errors.length) throw new Error(errors.join('\n'));
+  return [...merged.values()]
+    .filter((e) => !retired.has(versionKey(e)))
+    .sort((a, b) => a.tool.localeCompare(b.tool) || compareVersions(a.version, b.version) || a.platform.localeCompare(b.platform));
 }
 
 // Marks the release notes preview comment, one per PR, updated on each push.
