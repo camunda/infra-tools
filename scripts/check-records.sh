@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 # Usage: scripts/check-records.sh <dir>
-# Check of the records the record job wrote, in the commit job of reconcile.yml, before they are committed to main (PLAN.md
-# M2): <dir> is the downloaded artifact, untrusted, and the working directory the repository at main's tip. Accepts only
-# regular files published/<tool>.json of a tool of tools/, no symbolic link or other path, each a JSON array of contract
-# version items (scripts/lib/contract.mjs): the expected keys, versions matching ^[0-9A-Za-z][0-9A-Za-z.+_-]*$ without "..",
-# tags, folders and digests of the expected form; and against the repository's record, every recorded version kept (records
-# are never trimmed) at the same item or a higher revision. Prints the paths of the record files, sorted, one per line; fails
-# with every error found on stderr. git, jq and bash only: no npm, no Node script.
+# Check of the records the record job wrote, in the commit job of reconcile.yml, before they are committed to the run's branch
+# (PLAN.md M2): <dir> is the downloaded artifact, untrusted, and the working directory the repository at the branch's tip.
+# Accepts only regular files published/<tool>.json of a tool of tools/, no symbolic link or other path, each a JSON array of
+# contract version items (scripts/lib/contract.mjs): the expected keys, versions matching ^[0-9A-Za-z][0-9A-Za-z.+_-]*$ without
+# "..", tags, folders and digests of the expected form; against the repository's record, every recorded version kept (records
+# are never trimmed) at the same item or a higher revision; and each new or changed item laid out as tools/<tool>/tool.json
+# says (cacheFolder, archFolder per platform, addToPath), so a forged record cannot move a tool elsewhere in the tool cache or
+# onto PATH. Prints the paths of the record files, sorted, one per line; fails with every error found on stderr. git, jq and
+# bash only: no npm, no Node script.
 set -euo pipefail
 # [a-z] means ASCII letters only.
 export LC_ALL=C
@@ -96,6 +98,24 @@ kept='
     else empty
     end'
 
+# The errors of a record file against the tool definition ($definition) and the repository's record ($old, empty without one):
+# each item not in the repository's record has the layout the tool definition gives (lib/tool-definition.mjs defaults).
+# shellcheck disable=SC2016 # jq variables
+layout='
+  ($definition[0].install // {}) as $install
+  | ($install.cacheFolder // $tool) as $cache
+  | ($install.archFolders // {amd64: "x64", arm64: "arm64"}) as $arches
+  | ($install.addToPath // null) as $path
+  | ($old[0] // []) as $recorded
+  | .[]
+  | . as $item
+  | select(any($recorded[]; . == $item) | not)
+  | "\($tool) \(.version)" as $at
+  | (if .cacheFolder != $cache then "\($at): cacheFolder \(.cacheFolder | tojson) is not \($cache | tojson), as tools/\($tool)/tool.json says" else empty end),
+    (if .addToPath != $path then "\($at): addToPath \(.addToPath | tojson) is not \($path | tojson), as tools/\($tool)/tool.json says" else empty end),
+    (.platforms | to_entries[] | (.key | split("/")[1]) as $arch
+      | if .value.archFolder != $arches[$arch] then "\($at) \(.key): archFolder \(.value.archFolder | tojson) is not \($arches[$arch] | tojson), as tools/\($tool)/tool.json says" else empty end)'
+
 for path in "${files[@]}"; do
   tool="${path#published/}"
   tool="${tool%.json}"
@@ -109,6 +129,14 @@ for path in "${files[@]}"; do
   fi
   if [[ -z "${found}" && -f "${path}" ]]; then
     found="$(jq -r --arg tool "${tool}" --slurpfile old "${path}" "${kept}" "${dir}/${path}")"
+  fi
+  if [[ -z "${found}" ]]; then
+    old="${path}"
+    [[ -f "${old}" ]] || old=/dev/null
+    if ! found="$(jq -r --arg tool "${tool}" --slurpfile definition "tools/${tool}/tool.json" --slurpfile old "${old}" "${layout}" "${dir}/${path}" 2>&1)"; then
+      fail "${path}: cannot check the layout against tools/${tool}/tool.json"
+      continue
+    fi
   fi
   if [[ -n "${found}" ]]; then
     while IFS= read -r line; do fail "${path}: ${line}"; done <<<"${found}"

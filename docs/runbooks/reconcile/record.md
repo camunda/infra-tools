@@ -1,6 +1,6 @@
 # Reconcile: record
 
-The `record` job has npm and no token: it writes the record files from what the build jobs pushed and uploads them as an artifact for the `commit` job (ADR 0015).
+The `record` job has no token and no npm package: it writes the record files from what the build jobs pushed and uploads them as an artifact for the `commit` job (ADR 0015).
 
 ## Likely causes
 
