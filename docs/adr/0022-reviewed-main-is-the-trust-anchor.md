@@ -2,7 +2,7 @@
 
 A signature on an index (ADR 0017) means one thing: it was built from reviewed `main` by `release.yml`. The signing pool accepts nothing else, so whatever can change `main`, or run before the `sign` job, is part of the trust anchor, and is protected as one. These settings are made in the repository, outside any pull request, and are in place before the signed design is merged:
 
-- **Reviews**: the `main` ruleset requires 1 approval and a code owner review. `CODEOWNERS` covers `.github/**`, `scripts/**`, `build/**`, `tools/*/*.sh` and itself.
+- **Reviews**: the `main` ruleset requires 1 approval and a code owner review. `CODEOWNERS` covers `.github/**`, `scripts/**`, `build/**`, `tools/*/*.sh`, `tools/*/keys/**`, `tools/*/tool.json`, `published/**`, `.tool-versions`, the action and itself; CI fails a pull request that changes `published/**`, which only the records App writes.
 - **Bypass**: Renovate's bypass (integration 2740) is removed. The team 811245 and the Releases App bypass only through a pull request.
 - **Branches and tags**: only the Releases App writes `release-please--**` branches. A tag ruleset lets only the Apps create release and tool tags, and nobody move or delete them. Immutable releases are enabled if the organization has them.
 - **Dependencies**: only the jobs that plan install npm packages (Renovate is the only one), with `npm ci --ignore-scripts`, so a dependency cannot run code when it is installed, nor in a job that writes. Renovate waits at least 3 days before proposing an npm update (`minimumReleaseAge`) and never automerges `lockFileMaintenance`. The `sign` job runs no npm at all (ADR 0017).

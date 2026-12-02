@@ -84,6 +84,30 @@ jobs:
         echo "builds=$(jq -c . "${OUT}/builds.json")" >>"${GITHUB_OUTPUT}"
         if [[ -f "${OUT}/comment.md" ]]; then cat "${OUT}/comment.md" >>"${GITHUB_STEP_SUMMARY}"; fi
 
+  # Records (published/) come only from the records App's pushes (PLAN.md M2): a pull request that changes one fails.
+  pr-records:
+    name: Check the records are unchanged
+    if: github.event_name == 'pull_request'
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+    - name: Checkout
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+        # The merge commit and its first parent, the base.
+        fetch-depth: 2
+
+    - name: Check the pull request changes no record
+      run: |
+        changed="$(git diff --name-only HEAD^1 HEAD -- published)"
+        if [[ -n "${changed}" ]]; then
+          echo "::error::This pull request changes records, which only the records App writes (PLAN.md M2): ${changed//$'\n'/, }"
+          exit 1
+        fi
+
   pr-dry-run:
     name: Dry run ${{ matrix.tool }} ${{ matrix.version }}
     needs: pr-plan
@@ -444,6 +468,7 @@ jobs:
     needs:
     - test
     - pr-plan
+    - pr-records
     - pr-dry-run
     - action-linux
     - action-validate
