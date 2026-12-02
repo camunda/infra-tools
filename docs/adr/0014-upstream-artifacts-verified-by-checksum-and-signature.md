@@ -6,10 +6,10 @@ What each tool's upstream offers when this was decided:
 
 | Tool | Checksum | Signature |
 | --- | --- | --- |
-| node | `SHASUMS256.txt` | `SHASUMS256.txt.asc`, signed with the Node.js release keys |
+| node | `SHASUMS256.txt` | `SHASUMS256.txt.sig` (detached; the clearsigned `.asc` is not checked by `gpgv` on its own), signed with the Node.js release keys pinned in `tools/node/keys/`, expired and revoked keys rejected |
 | java (Adoptium) | `package.checksum` (sha256) in the Adoptium API | `.sig` files, Adoptium GPG key (to verify) |
 | maven | `.sha512` files (`downloads.apache.org`, older versions on `archive.apache.org`; Maven Central has `.sha1` only) | `.asc` files on Maven Central, Apache `KEYS`; the builder image needs `gpgv` |
-| jq | `sha256sum.txt` | to verify |
+| jq | `sha256sum.txt` | none with a key: 1.8.2 and later only have a keyless Sigstore provenance (`jq-attestation.json`), not checked yet (it needs cosign and a trust root in the builder image) |
 | gcloud | none known (to verify) | none known |
 
 A tool whose upstream has neither a checksum nor a signature is still onboarded, with an accepted-risk note in its `tool.json` and a comment in its `install.sh`: its `upstream` digest in the record is null, so nothing can be compared on a rebuild. Whether a tool's upstream offers more is settled at onboarding.
