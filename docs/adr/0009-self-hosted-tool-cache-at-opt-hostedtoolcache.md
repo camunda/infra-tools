@@ -10,3 +10,7 @@ Self-hosted runners use `/opt/hostedtoolcache` as their tool cache, the same pat
 ## Consequences
 
 Steps that delete `/opt/hostedtoolcache` to free disk space (seen on GitHub-hosted runners in a few repositories) would wipe installed tools if they ever ran on self-hosted runners. Caches keyed on the tool cache path miss once after the switch.
+
+## Amendment: one job per pod is an assumption
+
+A tool is present when its tool cache folder has the `.complete` marker, whatever put it there, so a job that left a tampered folder behind would poison any later job that shares the cache. The `emptyDir` per pod keeps this safe only as long as a runner pod runs one job: that is an assumption of this ADR, not something the action checks. If a pod ever runs several jobs, the presence check has to verify the folder instead of trusting the marker.

@@ -11,3 +11,7 @@ A scheduled reconciler lists each tool's upstream versions through Renovate's da
 ## Amendment: failure issues replace fix PRs (ADR 0012)
 
 A version that fails to build or test is tracked in a failure issue, not a fix PR: the fix is an ordinary pull request, and ignoring a version is a reviewed change to its tool definition.
+
+## Amendment: published means recorded, removed replaces ignored
+
+"Published" means that a version has a record in git: the plan reads the records, not the registry (ADR 0015). Each build checks the upstream artifact against its checksum, and against its signature when upstream has one, before packing it (ADR 0014). A version is left out by listing it in the tool's `removed` list, which replaces `ignoredVersions` (ADR 0020).
