@@ -19,7 +19,7 @@ const ANNOTATIONS = {
   addToPath: 'add-to-path',
 };
 
-// Index entries (release.mjs buildIndex) to the image index and its manifests, keyed by digest.
+// Index entries (contract.mjs indexEntriesOf) to the image index and its manifests, keyed by digest.
 export function ociIndex(entries) {
   const manifests = {};
   const descriptors = PLATFORMS.map((platform) => {
