@@ -35,7 +35,7 @@ jobs:
         cache-dependency-path: scripts/package-lock.json
 
     - name: Install dependencies
-      run: npm ci --prefix scripts
+      run: npm ci --prefix scripts --ignore-scripts
 
     - name: Run tests
       run: npm test --prefix scripts
