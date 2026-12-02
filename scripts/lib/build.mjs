@@ -69,12 +69,16 @@ export async function upstreamDigests(dir, platforms) {
   return digests;
 }
 
-// The platforms whose upstream digest differs from the one recorded for the same version (recorded: its record item, if any).
-// A platform without a digest on either side has nothing to compare.
-export function upstreamChanges(recorded, upstream) {
-  return Object.entries(upstream)
+// How a build of version differs upstream from its record item (record: the tool's record items): null when the version is not
+// recorded or every platform was built from the upstream artifact recorded; else the recorded tag and the platforms whose upstream
+// digest differs. A rebuild of a recorded version must start from the same upstream artifact (PLAN.md A7), pushed (a new revision)
+// or not (a dry run). A platform without a digest on either side has nothing to compare.
+export function upstreamChange(record, version, upstream) {
+  const recorded = record.find((item) => item.version === version);
+  const platforms = Object.entries(upstream)
     .filter(([p, digest]) => digest && recorded?.platforms[p]?.upstream && recorded.platforms[p].upstream !== digest)
     .map(([p]) => p);
+  return platforms.length ? { tag: recorded.tag, platforms } : null;
 }
 
 // Pushes the tested OCI layout of a build (dir) as its tag, and returns its record item and the digest of its image index

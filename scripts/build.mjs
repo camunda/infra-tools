@@ -7,7 +7,8 @@
 // without a record, logging its replaced digest, never over a recorded one; with --reuse, its image index also lists the other
 // platforms of that recorded tag, by their recorded manifest digests. --record writes what the record job records to that
 // file: { tool, item (its record item), index (its image index digest), commit (its build commit) }. Without --push (dry
-// run), a recorded version the tool definition no longer publishes is built too, from its record item (lib/build.mjs).
+// run), a recorded version the tool definition no longer publishes is built too, from its record item (lib/build.mjs). A build
+// of a recorded version, with --push or not, from another upstream artifact than the one recorded fails its build step.
 // With --failure, a build or test that fails is a tool failure, handed over to its failure issue instead of failing (ADR 0012):
 // its tool, version, tag, failing step (build or test) and log excerpt are written to that file as JSON, and
 // to the job summary ($GITHUB_STEP_SUMMARY), and it exits successfully. A failed push still fails: it is a run failure.
@@ -15,7 +16,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { appendFile, mkdir, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { parseArgs } from 'node:util';
-import { buildTarget, pushBuild, upstreamChanges, upstreamDigests } from './lib/build.mjs';
+import { buildTarget, pushBuild, upstreamChange, upstreamDigests } from './lib/build.mjs';
 import { buildFailureSummary, logExcerpt } from './lib/reconcile-failures.mjs';
 import { Registry } from './lib/registry.mjs';
 import { readRecord, readToolDefinition, ROOT } from './lib/repository.mjs';
@@ -36,6 +37,7 @@ if (!name || !version) {
 }
 const tool = await readToolDefinition(name);
 const record = await readRecord(name);
+// A dry run only builds a recorded version the tool definition no longer publishes, from its record item.
 const recorded = values.push ? undefined : record.find((item) => item.version === version);
 const revision = values.revision ? Number(values.revision) : undefined;
 const target = buildTarget(tool, version, { recorded, revision });
@@ -87,10 +89,11 @@ for (const [step, args] of [['build', ['--provenance=false', 'tool', ...upstream
   await toolFailure(step, logExcerpt(log));
 }
 const upstream = await upstreamDigests(join(ROOT, upstreamDir), platforms.split(','));
-// A rebuild of a recorded version must start from the same upstream artifact (PLAN.md A7): upstream replaced it, or someone did.
-const changed = upstreamChanges(recorded, upstream);
-if (changed.length) {
-  const message = `the upstream artifact changed since ${recorded.tag}: ${changed.join(', ')}`;
+// A rebuild of a recorded version, pushed as a new revision or not, must start from the same upstream artifact (PLAN.md A7):
+// upstream replaced it, or someone did.
+const change = upstreamChange(record, version, upstream);
+if (change) {
+  const message = `the upstream artifact changed since ${change.tag}: ${change.platforms.join(', ')}`;
   if (!values.failure) throw new Error(`${target.tool} ${target.version}: ${message}`);
   await toolFailure('build', message);
 }

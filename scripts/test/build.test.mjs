@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, beforeEach, test } from 'node:test';
-import { buildTarget, pushBuild, upstreamChanges, upstreamDigests } from '../lib/build.mjs';
+import { buildTarget, pushBuild, upstreamChange, upstreamDigests } from '../lib/build.mjs';
 import { parseRecord, recordJson } from '../lib/contract.mjs';
 import { sha256 } from '../lib/oci.mjs';
 import { mergeRecord } from '../lib/record.mjs';
@@ -215,8 +215,18 @@ test('a failed record commit is repaired by the next run, which overwrites the u
 });
 
 test('a rebuild must start from the upstream artifact its version was recorded with', () => {
-  const recorded = { platforms: { 'linux/amd64': { upstream: `sha256:${'a'.repeat(64)}` }, 'linux/arm64': { upstream: null } } };
-  assert.deepEqual(upstreamChanges(recorded, { 'linux/amd64': `sha256:${'a'.repeat(64)}`, 'linux/arm64': `sha256:${'b'.repeat(64)}` }), []);
-  assert.deepEqual(upstreamChanges(recorded, { 'linux/amd64': `sha256:${'c'.repeat(64)}` }), ['linux/amd64']);
-  assert.deepEqual(upstreamChanges(undefined, { 'linux/amd64': `sha256:${'c'.repeat(64)}` }), []);
+  const recorded = { version: '26.14.0', tag: 'node-26.14.0-r1', platforms: { 'linux/amd64': { upstream: `sha256:${'a'.repeat(64)}` }, 'linux/arm64': { upstream: null } } };
+  const record = [{ version: '26.13.1', tag: 'node-26.13.1-r1', platforms: { 'linux/amd64': { upstream: `sha256:${'d'.repeat(64)}` } } }, recorded];
+  assert.equal(upstreamChange(record, '26.14.0', { 'linux/amd64': `sha256:${'a'.repeat(64)}`, 'linux/arm64': `sha256:${'b'.repeat(64)}` }), null);
+  assert.deepEqual(upstreamChange(record, '26.14.0', { 'linux/amd64': `sha256:${'c'.repeat(64)}` }), { tag: 'node-26.14.0-r1', platforms: ['linux/amd64'] });
+  assert.equal(upstreamChange(record, '26.15.0', { 'linux/amd64': `sha256:${'c'.repeat(64)}` }), null, 'not recorded: nothing to compare');
+});
+
+// build.mjs pushes a new revision of a recorded version (a manual revision, a platform added): its upstream digests are checked
+// against the record all the same, which the dry run's build target (recorded: for dry runs only) must not decide.
+test('a new revision built for a push is checked against the upstream artifact of the recorded revision', () => {
+  const record = [{ version: '1.8.2', tag: 'jq-1.8.2-r2', revision: 2, platforms: { 'linux/arm64': { upstream: `sha256:${'a'.repeat(64)}` } } }];
+  const target = buildTarget(parseToolDefinition('jq', { source: { datasource: 'github-releases' }, publish: { lines: { 1: { from: '1.8.2', revisions: { '1.8.2': 3 } } } } }), '1.8.2');
+  assert.equal(target.revision, 3);
+  assert.deepEqual(upstreamChange(record, target.version, { 'linux/arm64': `sha256:${'0'.repeat(64)}` }), { tag: 'jq-1.8.2-r2', platforms: ['linux/arm64'] });
 });
