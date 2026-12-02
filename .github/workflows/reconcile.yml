@@ -335,20 +335,35 @@ jobs:
     # environment records and non-pull_request events (plus the test branch during its test window).
     - name: Import Secrets
       id: vault-secrets
-      if: steps.guard.outputs.superseded == 'false'
+      if: steps.guard.outputs.superseded == 'false' && github.ref == 'refs/heads/main'
       uses: hashicorp/vault-action@892a26828f195e65540a40b4768ae4571f51ebfc # v4.0.0
       with:
-        # TEST WINDOW: remove before merge. During the release tests the records App key is in dev Vault; keep the
-        # secrets.VAULT_* values only.
-        url: ${{ secrets.VAULT_RECORDS_ADDR || secrets.VAULT_ADDR }}
+        url: ${{ secrets.VAULT_ADDR }}
         method: jwt
         role: ${{ secrets.VAULT_RECORDS_JWT_ROLE }}
-        path: ${{ secrets.VAULT_RECORDS_JWT_PATH || secrets.VAULT_JWT_PATH }}
-        jwtGithubAudience: ${{ secrets.VAULT_RECORDS_JWT_AUDIENCE || secrets.VAULT_JWT_AUDIENCE }}
+        path: ${{ secrets.VAULT_JWT_PATH }}
+        jwtGithubAudience: ${{ secrets.VAULT_JWT_AUDIENCE }}
         exportEnv: false # we rely on step outputs, no need for environment variables
         secrets: |
           secret/data/products/infra-tools/ci/records RECORDS_APP_ID;
           secret/data/products/infra-tools/ci/records RECORDS_APP_KEY;
+
+    # TEST WINDOW: remove before merge, with its fallback in the token step below. Until the records App exists, the release
+    # tests push the records of refactor-architecture with the Infra - Misc App, as the reconciler did before this refactoring.
+    - name: Import Secrets (test window)
+      id: vault-secrets-test
+      if: steps.guard.outputs.superseded == 'false' && github.ref == 'refs/heads/refactor-architecture'
+      uses: hashicorp/vault-action@892a26828f195e65540a40b4768ae4571f51ebfc # v4.0.0
+      with:
+        url: ${{ secrets.VAULT_ADDR }}
+        method: jwt
+        role: ${{ secrets.VAULT_JWT_ROLE }}
+        path: ${{ secrets.VAULT_JWT_PATH }}
+        jwtGithubAudience: ${{ secrets.VAULT_JWT_AUDIENCE }}
+        exportEnv: false # we rely on step outputs, no need for environment variables
+        secrets: |
+          secret/data/products/infra/ci/team-infrastructure GITHUB_APP_ID;
+          secret/data/products/infra/ci/team-infrastructure GITHUB_APP_PRIVATE_KEY;
 
     # The record commit pushed by an App starts the Release workflow, which a job token's would not.
     - name: Generate a GitHub token
@@ -356,8 +371,8 @@ jobs:
       if: steps.guard.outputs.superseded == 'false'
       uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
       with:
-        app-id: ${{ steps.vault-secrets.outputs.RECORDS_APP_ID }}
-        private-key: ${{ steps.vault-secrets.outputs.RECORDS_APP_KEY }}
+        app-id: ${{ steps.vault-secrets.outputs.RECORDS_APP_ID || steps.vault-secrets-test.outputs.GITHUB_APP_ID }}
+        private-key: ${{ steps.vault-secrets.outputs.RECORDS_APP_KEY || steps.vault-secrets-test.outputs.GITHUB_APP_PRIVATE_KEY }}
         permission-contents: write # push the record commit to the branch
 
     # One conventional entry per version (feat(node): publish 26.14.0), which release-please reads. Transient GitHub errors are
