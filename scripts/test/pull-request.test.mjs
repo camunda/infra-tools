@@ -208,7 +208,7 @@ test('the release notes preview shows what the next release adds, replaces and r
     '| --- | --- | --- | --- | --- |',
     `| java | 21.0.12+8 | 21 | r1 → r2 | ${release('java-21.0.12-8-r2')} |`,
     '',
-    '### ➖ Retired',
+    '### ➖ Removed',
     '',
     '| Tool | Version | Line | Tool release |',
     '| --- | --- | --- | --- |',
