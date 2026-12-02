@@ -114,6 +114,27 @@ test('a version that could reach a path or a command is rejected', async () => {
   rejected(check(), ...versions.map((v) => `published/jq.json: invalid version ${JSON.stringify(v)}`));
 });
 
+// jq's $ also matches before a trailing newline: the patterns are anchored at the very end.
+test('a version, folder or digest with a trailing newline is rejected', async () => {
+  const item = recordItem(jq, '1.8.2', 1, '1');
+  const amd64 = item.platforms['linux/amd64'];
+  await files({
+    'published/jq.json': [
+      { ...item, version: '1.8.2\n', folderVersion: '1.8.2\n', tag: 'jq-1.8.2\n-r1' },
+      { ...item, version: '1.8.3', folderVersion: '1.8.3', tag: 'jq-1.8.3-r1', cacheFolder: 'jq\n' },
+      { ...item, version: '1.8.4', folderVersion: '1.8.4', tag: 'jq-1.8.4-r1', platforms: { 'linux/amd64': { ...amd64, archFolder: 'x64\n' } } },
+      { ...item, version: '1.8.5', folderVersion: '1.8.5', tag: 'jq-1.8.5-r1', platforms: { 'linux/amd64': { ...amd64, digest: `${amd64.digest}\n` } } },
+    ],
+  });
+  rejected(
+    check(),
+    'published/jq.json: invalid version "1.8.2\\n"',
+    'published/jq.json: jq 1.8.3: invalid cacheFolder',
+    'published/jq.json: jq 1.8.4 linux/amd64: invalid archFolder',
+    'published/jq.json: jq 1.8.5 linux/amd64: invalid digest',
+  );
+});
+
 test('unexpected keys, tags, folders and digests are rejected', async () => {
   const item = recordItem(jq, '1.8.2', 1, '1');
   const amd64 = item.platforms['linux/amd64'];
