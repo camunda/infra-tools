@@ -42,11 +42,12 @@ while IFS= read -r -d '' entry; do
 done < <(find "${dir}" -mindepth 1 -print0)
 if ((${#files[@]} == 0 && errors == 0)); then fail "${dir}: no record file"; fi
 
-# The errors of a record file, one per line: none when it holds valid contract version items.
+# The errors of a record file, one per line: none when it holds valid contract version items. Patterns are anchored with \A
+# and \z: jq's $ also matches before a trailing newline.
 # shellcheck disable=SC2016 # jq variables
 items='
-  def digest: type == "string" and test("^sha256:[0-9a-f]{64}$");
-  def folder: type == "string" and test("^[A-Za-z0-9][A-Za-z0-9._-]*$");
+  def digest: type == "string" and test("\\Asha256:[0-9a-f]{64}\\z");
+  def folder: type == "string" and test("\\A[A-Za-z0-9][A-Za-z0-9._-]*\\z");
   def count: type == "number" and . == floor and . >= 1;
   def check(ok; message): if ok then empty else message end;
   def keys_are($expected): type == "object" and keys == ($expected | sort);
@@ -55,7 +56,7 @@ items='
     check([.[] | objects | .version] | (unique | length) == length; "duplicate versions"),
     (.[]
       | if type != "object" then "an item is not an object"
-        elif (.version | type == "string" and test("^[0-9A-Za-z][0-9A-Za-z.+_-]*$") and (contains("..") | not)) | not then
+        elif (.version | type == "string" and test("\\A[0-9A-Za-z][0-9A-Za-z.+_-]*\\z") and (contains("..") | not)) | not then
           "invalid version \(.version | tojson)"
         else
           "\($tool) \(.version)" as $at

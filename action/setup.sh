@@ -315,11 +315,12 @@ resolve() {
   end_group
 }
 
-# The first string of a platform manifest's layers the action may not use (A10), as `<field> <JSON value>`, or nothing.
+# The first string of a platform manifest's layers the action may not use (A10), as `<field> <JSON value>`, or nothing. The
+# patterns are anchored with \A and \z in jq, whose $ also matches before a trailing newline.
 invalid_field() {
   jq -r --arg a "${annotation}." --arg tool "${tool_pattern}" --arg folder "${folder_pattern}" --arg version "${version_pattern}" \
     --arg digest "${digest_pattern}" '
-    def ok($re): type == "string" and test($re);
+    def ok($re): type == "string" and test("\\A" + ($re | ltrimstr("^") | rtrimstr("$")) + "\\z");
     first(.layers[] | .annotations as $n | (
       ["tool", $n[$a + "tool"], ($n[$a + "tool"] | ok($tool))],
       ["version", $n[$a + "version"], ($n[$a + "version"] | ok($version) and (contains("..") | not))],
