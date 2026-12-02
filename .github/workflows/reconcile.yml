@@ -5,7 +5,9 @@ name: Reconcile
 # (published/<tool>.json) lacks; git, not the registry, says what is published (PLAN.md D2, D3). Builds, tests and pushes the
 # missing tool images with the job token, over a tag without a record; records them in one commit per run, and creates
 # their tool releases. The record is split (PLAN.md M2): the Record job writes the record files with npm and no write token,
-# the Commit job checks them with git and jq only, and commits and pushes them to main as the records App. Failures are
+# the Commit job checks them with git and jq only, and commits and pushes them to the run's branch (main) as the records App.
+# Every job works on the run's branch, github.ref_name: the plan job lets main run, and a test branch during its test window
+# only; every other job needs it. Failures are
 # tracked in failure issues (ADR 0012): a version that fails to build or test is a tool failure, in the issue of its tool and
 # major, which alerts #infra-alerts when it opens or reopens, and leaves the run green; any other failed step (plan, push,
 # record, commit, the completeness check) is a run failure, in the issue of its step, which alerts #infra-alerts once the step
@@ -37,8 +39,10 @@ env:
 jobs:
   plan:
     name: Plan
-    # Only main publishes: a manual run on another branch would push its unreviewed tool definitions and record them into main.
-    if: github.ref == 'refs/heads/main'
+    # Only main publishes: a manual run on another branch would push its unreviewed tool definitions and record them. The one
+    # place that allows another branch.
+    # TEST WINDOW: remove before merge (refactor-architecture during its release tests, PLAN.md R1–R10).
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/refactor-architecture'
     permissions:
       contents: read
     runs-on: ubuntu-latest
@@ -52,8 +56,8 @@ jobs:
       with:
         persist-credentials: false
 
-    # A rerun of an older run keeps its commit, so its tool definitions: it must not publish versions main dropped. Takes the
-    # records of main's tip.
+    # A rerun of an older run keeps its commit, so its tool definitions: it must not publish versions the branch dropped since.
+    # Takes the records of the branch's tip.
     - name: Check the run is not superseded
       id: guard
       run: scripts/superseded.sh
@@ -117,8 +121,8 @@ jobs:
       with:
         persist-credentials: false
 
-    # Again in each build: main may have moved since the plan, and a manual rerun of failed jobs skips the plan. Takes the
-    # records of main's tip, which the push checks.
+    # Again in each build: the branch may have moved since the plan, and a manual rerun of failed jobs skips the plan. Takes the
+    # records of the branch's tip, which the push checks.
     - name: Check the run is not superseded
       id: guard
       run: scripts/superseded.sh
@@ -217,20 +221,20 @@ jobs:
     outputs:
       changed: ${{ steps.record.outputs.changed }}
     steps:
-    # The tip of main, which may have moved since the run started: the records go on top of it.
-    - name: Checkout main
+    # The tip of the branch, which may have moved since the run started: the records go on top of it.
+    - name: Checkout the branch
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
-        ref: main
+        ref: ${{ github.ref_name }}
         persist-credentials: false
 
     # What was pushed is recorded with the tool definitions the builds used, the tip's once this passes: a line, revision or
-    # install change merged to main since the run started supersedes it, and the run on the tip records instead.
+    # install change merged to the branch since the run started supersedes it, and the run on the tip records instead.
     - name: Check the run is not superseded
       id: guard
       run: scripts/superseded.sh
 
-    # No dependency cache in a job whose output reaches main (zizmor cache-poisoning).
+    # No dependency cache in a job whose output reaches the branch (zizmor cache-poisoning).
     - name: Set up Node.js
       if: steps.guard.outputs.superseded == 'false'
       uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -300,13 +304,13 @@ jobs:
       pushed: ${{ steps.commit.outputs.pushed }}
       sha: ${{ steps.commit.outputs.sha }}
     steps:
-    - name: Checkout main
+    - name: Checkout the branch
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
-        ref: main
+        ref: ${{ github.ref_name }}
         persist-credentials: false
 
-    # Main may have moved since the Record job: a run superseded since commits nothing, its pushes are built again.
+    # The branch may have moved since the Record job: a run superseded since commits nothing, its pushes are built again.
     - name: Check the run is not superseded
       id: guard
       run: scripts/superseded.sh
@@ -354,7 +358,7 @@ jobs:
       with:
         app-id: ${{ steps.vault-secrets.outputs.RECORDS_APP_ID }}
         private-key: ${{ steps.vault-secrets.outputs.RECORDS_APP_KEY }}
-        permission-contents: write # push the record commit to main
+        permission-contents: write # push the record commit to the branch
 
     # One conventional entry per version (feat(node): publish 26.14.0), which release-please reads. Transient GitHub errors are
     # retried, 2, 4 then 8 s apart (ADR 0012).
@@ -390,7 +394,7 @@ jobs:
           git add -- "${files[@]}"
           git commit --file - <<<"${message}"
           gh auth setup-git
-          retry git push origin HEAD:main
+          retry git push origin "HEAD:refs/heads/${GITHUB_REF_NAME}"
           echo "pushed=true" >>"${GITHUB_OUTPUT}"
           echo "sha=$(git rev-parse HEAD)" >>"${GITHUB_OUTPUT}"
         } 2>&1 | tee -a "${RUNNER_TEMP}/commit.log"
@@ -475,8 +479,8 @@ jobs:
     - record
     - commit
     - tool-releases
-    # Also after failed jobs, whose run failures it tracks; never on a cancelled run, nor on another branch, which plans nothing.
-    if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
+    # Also after failed jobs, whose run failures it tracks; never on a cancelled run, nor on a branch the plan job skips.
+    if: ${{ !cancelled() && needs.plan.result != 'skipped' }}
     permissions:
       contents: read
       issues: write # open, update and close the failure issues
@@ -489,8 +493,8 @@ jobs:
       with:
         persist-credentials: false
 
-    # A superseded run's failures were met with tool definitions main no longer has: the run on the tip tracks its own. Takes
-    # the records of main's tip, with this run's record commit.
+    # A superseded run's failures were met with tool definitions the branch no longer has: the run on the tip tracks its own.
+    # Takes the records of the branch's tip, with this run's record commit.
     - name: Check the run is not superseded
       id: guard
       run: scripts/superseded.sh

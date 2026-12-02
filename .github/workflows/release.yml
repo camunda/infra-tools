@@ -55,8 +55,9 @@ env:
 jobs:
   prepare:
     name: Prepare the release
-    # Only main releases, and refactor-architecture during its release tests (PLAN.md R1–R10; removed before its merge): a manual
-    # run on another branch would publish with its unreviewed scripts.
+    # Only main releases: a manual run on another branch would publish with its unreviewed scripts. The one place that allows
+    # another branch; every other job needs this one.
+    # TEST WINDOW: remove before merge (refactor-architecture during its release tests, PLAN.md R1–R10).
     if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/refactor-architecture'
     permissions:
       contents: read
