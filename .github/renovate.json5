@@ -1,6 +1,6 @@
 {
   $schema: "https://docs.renovatebot.com/renovate-schema.json",
-  // Tool versions (tools/*/tool.json) are published by the reconciler, not by Renovate (D21).
+  // Tool versions (tools/*/tool.json) are published by the reconciler, not by Renovate.
   extends: [
     "config:recommended",
     ":enablePreCommit",
@@ -48,7 +48,7 @@
   packageRules: [
     {
       // The builder only downloads and unpacks tools: it stays on one release. The test image takes its releases from
-      // UBUNTU_RELEASES in build/docker-bake.hcl, maintained by hand (D58).
+      // UBUNTU_RELEASES in build/docker-bake.hcl, maintained by hand.
       description: "Ubuntu builder image: stay on one release",
       matchFileNames: ["build/builder.Dockerfile"],
       matchPackageNames: ["mirror.gcr.io/library/ubuntu"],

@@ -1,6 +1,6 @@
 ---
 # GitHub Actions supply-chain policy, read by the zizmor pre-commit hook (locally and in the Lint workflow).
-# Every audit is enabled (D57): a new repository has no findings to triage.
+# Every audit is enabled: a new repository has no findings to triage.
 # Docs: https://docs.zizmor.sh/configuration/
 rules:
   unpinned-uses:

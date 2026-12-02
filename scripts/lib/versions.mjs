@@ -1,4 +1,4 @@
-// Version identity is the exact string; ordering uses every number, build metadata included (D23), so builds of the same
+// Version identity is the exact string; ordering uses every number, build metadata included, so builds of the same
 // X.Y.Z (21.0.12+8.0.LTS, 21.0.12+101.0.LTS) stay distinct and ordered. A prerelease (27.0.0-rc.1) sorts before its release.
 
 const numbers = (text) => (text.match(/\d+/g) ?? []).map(Number);

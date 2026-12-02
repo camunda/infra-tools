@@ -110,7 +110,7 @@ async function writeOnePlatformLayout(dir) {
   return { manifest: manifest.digest, layer: layer.digest };
 }
 
-test('a platform added to a published tool image is pushed with the other platforms reused as they are (D62)', async () => {
+test('a platform added to a published tool image is pushed with the other platforms reused as they are', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'infra-tools-layout-'));
   try {
     const built = await writeOnePlatformLayout(dir);

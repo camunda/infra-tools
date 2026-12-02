@@ -1,13 +1,13 @@
 ---
 name: Release
 
-# Releases (spec §5.5, D25, ADR 0013, D64), in one job whose steps each check their own end state and do nothing once it is
+# Releases (ADR 0013), in one job whose steps each check their own end state and do nothing once it is
 # reached, so a run repeated after any failure completes the release: release-please creates release X.Y.Z as a draft, without
 # its tag, once GitHub auto-merged its release PR (release-merge.yml; config in .github/config/); release.mjs then pushes its
-# X.Y.Z-tools index to ghcr.io, copies it to every mirror (D65), adds the Added / Replaced / Retired tables to its notes,
+# X.Y.Z-tools index to ghcr.io, copies it to every mirror, adds the Added / Replaced / Retired tables to its notes,
 # attaches tools.json and publishes the draft last, which creates its tag; and release-please opens or updates the next release
 # PR only once every step passed, so there is at most one draft and the PR's changelog starts at an existing tag. A failed step,
-# or a failed step of the job outside them (setup), is a run failure tracked in its failure issue (ADR 0012, D63), which alerts
+# or a failed step of the job outside them (setup), is a run failure tracked in its failure issue (ADR 0012), which alerts
 # #infra-alerts when it opens or reopens. Transient registry and GitHub API errors are retried inside the scripts, call by call.
 # A manual run follows a fix that needs no push (a retargeted draft, a mirror back up).
 on:
@@ -62,7 +62,7 @@ jobs:
           secret/data/products/infra/ci/infra-releases RELEASES_APP_KEY;
           secret/data/products/infra/ci/infra-core SLACK_WEBHOOK_INFRA_ALERTS;
 
-    # The infra-releases App (D56): its release PRs, and the tag that publishing a draft creates, start the workflows a job
+    # The infra-releases App: its release PRs, and the tag that publishing a draft creates, start the workflows a job
     # token's would not.
     - name: Generate a GitHub token
       id: app-token

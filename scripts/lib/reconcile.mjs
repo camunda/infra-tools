@@ -1,4 +1,4 @@
-// Reconciler run (spec §5.3): what a run records once its builds are pushed, and the safeguards around it.
+// Reconciler run: what a run records once its builds are pushed, and the safeguards around it.
 import { isDeepStrictEqual } from 'node:util';
 import { buildTarget } from './build.mjs';
 import { mergeCatalog } from './catalog.mjs';
@@ -14,11 +14,11 @@ export async function checkCatalogTags({ catalogs, tagExists }) {
   if (lost.length) throw new Error(`published versions lost their tag; published tool images never change:\n${lost.join('\n')}`);
 }
 
-// A platform upstream has not published a version for after this long is reported (D62).
+// A platform upstream has not published a version for after this long is reported.
 const LATE_AFTER = 7 * 24 * 60 * 60 * 1000;
 
 // Versions published or planned without some platform upstream lacks for 7 days or more after their release, or with no release
-// date (D62): tracked by R17, they need no failure issue, but someone should know. plans: planTool's result per tool.
+// date: tracked by the completeness check, they need no failure issue, but someone should know. plans: planTool's result per tool.
 export function latePlatforms(plans, now) {
   return Object.values(plans).flatMap((plan) =>
     plan.versions

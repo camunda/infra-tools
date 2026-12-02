@@ -1,17 +1,17 @@
 // Usage: node plan.mjs --image <registry>/<repository> [--check] [--failures <dir>] [--out <dir>]
-// Reconciler plan (spec §5.3, step 1): plans every tool against upstream and the published tags in --image (lib/plan.mjs), and
+// Reconciler plan: plans every tool against upstream and the published tags in --image (lib/plan.mjs), and
 // checks that every catalog version still has its tag (lib/reconcile.mjs). Reads no GitHub state (ADR 0012). Writes
 // <out>/builds.json (default build/out/reconcile), the tool versions to build, test and push ([{ tool, version, revision, tag,
-// platforms, reuse, reason }], reuse empty unless it adds platforms, D62), versions that failed in earlier runs included. An
+// platforms, reuse, reason }], reuse empty unless it adds platforms), versions that failed in earlier runs included. An
 // upstream or registry outage fails it, never reads as "nothing to publish".
-// With --check, the completeness check (step 6, R17) instead, once the run's builds are recorded, against the run's plan in
+// With --check, the completeness check instead, once the run's builds are recorded, against the run's plan in
 // <out>/builds.json: the tool failures build.mjs --failure wrote to --failures (one JSON file per failed tool version; the
 // folder is missing when none failed) are written as failure issue reports to <out>/reports/ (one per tool and major), with a
 // push report for each build job that failed without writing its own there (reconcile-push-<tag>.json; one an earlier attempt
 // left before a rerun published the version is removed), and the failure issue keys the run checked to
 // <out>/resolve.txt, one per line (lib/reconcile-failures.mjs), for failure-issues.mjs; then it fails when a version the run
 // built is neither published nor failed. It also warns, in the job summary, of versions upstream still lacks a platform for 7
-// days or more after their release (D62).
+// days or more after their release.
 import { appendFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { checkCatalogTags, latePlatforms } from './lib/reconcile.mjs';
@@ -33,7 +33,7 @@ if (values.check) {
   const late = latePlatforms(plans, Date.now());
   for (const l of late) console.log(`::warning title=Platform missing upstream::${l}`);
   if (late.length && process.env.GITHUB_STEP_SUMMARY) {
-    const summary = ['## Platforms missing upstream', '', 'Published on the other platforms; each platform is added as a new revision once upstream has it (D62).', '', ...late.map((l) => `- ${l}`), ''];
+    const summary = ['## Platforms missing upstream', '', 'Published on the other platforms; each platform is added as a new revision once upstream has it.', '', ...late.map((l) => `- ${l}`), ''];
     await appendFile(process.env.GITHUB_STEP_SUMMARY, `${summary.join('\n')}\n`);
   }
   const builds = JSON.parse(await readFile(join(values.out, 'builds.json'), 'utf8'));
@@ -52,7 +52,7 @@ if (values.check) {
     console.log(tool ? `tool failure: ${tool} ${major}, ${Object.keys(report.errors).join(', ')}` : `run failure: ${step} of ${subject}, its build job failed without reporting`);
   }
   await writeFile(join(values.out, 'resolve.txt'), resolve.map((scope) => `${scope}\n`).join(''));
-  if (gaps.length) throw new Error(`versions this run built neither published nor failed with their failure issue (R17), see their build jobs in this run:\n${gaps.join('\n')}`);
+  if (gaps.length) throw new Error(`versions this run built neither published nor failed with their failure issue, see their build jobs in this run:\n${gaps.join('\n')}`);
   console.log('complete: every version this run built is published or failed');
 } else {
   const builds = tools.flatMap(({ name }) =>

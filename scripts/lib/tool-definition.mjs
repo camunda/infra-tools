@@ -1,6 +1,6 @@
-// Tool definitions (tools/<tool>/tool.json, D38): three blocks, source (Renovate lookup, passed as-is), publish (version
-// lines, D41) and install (tool cache layout), plus setup for tool-cache tools (their setup-* action, for the usage snippet of
-// their tool releases, D53) and test (the apt packages its test needs). Blocks with only defaults can be left out.
+// Tool definitions (tools/<tool>/tool.json): three blocks, source (Renovate lookup, passed as-is), publish (version
+// lines) and install (tool cache layout), plus setup for tool-cache tools (their setup-* action, for the usage snippet of
+// their tool releases) and test (the apt packages its test needs). Blocks with only defaults can be left out.
 import { compareVersions, inLine } from './versions.mjs';
 
 const OPTIONS = {

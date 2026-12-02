@@ -18,6 +18,6 @@ Jobs use a single action, `camunda/infra-tools@<sha>`, with two inputs: `tools` 
 
 ## Considered Options
 
-- **Two actions** (root action for plain tools, `camunda/infra-tools/cache` for tool-cache tools; spec D42, which this ADR replaces): two pins, two steps and two index lookups per job, harder to explain.
+- **Two actions** (root action for plain tools, `camunda/infra-tools/cache` for tool-cache tools, which this ADR replaces): two pins, two steps and two index lookups per job, harder to explain.
 - **One input with a prefix** (`cache:java@21`): one list, but the prefix complicates selectors and Renovate's matching.
 - **One input, kind taken from the tool definition**: simplest YAML, but leaves the wrong-version case above invisible in the workflow.

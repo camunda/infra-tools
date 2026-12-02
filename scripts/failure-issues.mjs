@@ -1,11 +1,11 @@
 // Usage: node failure-issues.mjs --repository <owner>/<name> --run-url <url> [--failures <dir>] [--resolve <scope>]...
-// Failure issues (ADR 0012, D63), shared by the reconciler and the release, once a run knows its failures: each failure report
+// Failure issues (ADR 0012), shared by the reconciler and the release, once a run knows its failures: each failure report
 // in --failures (one JSON file per failure, { key, context, state, errors }, as lib/failure-issues.mjs syncFailureIssues takes
 // them; the folder is missing when nothing failed) opens, updates or reopens its failure issue, with its runbook from
 // docs/runbooks/; the open failure issue of a key within a --resolve scope (tool, reconcile/push, release/index/1.2.0, ...)
 // that no report has is closed. An issue opened or reopened posts one line to #infra-alerts through the Slack webhook in
 // SLACK_WEBHOOK_INFRA_ALERTS, its failure alert; a reconciler run failure posts it only once its step has kept failing for a
-// day (D67), and until then the job summary ($GITHUB_STEP_SUMMARY) says when it will. Uses gh and its token (GH_TOKEN or
+// day, and until then the job summary ($GITHUB_STEP_SUMMARY) says when it will. Uses gh and its token (GH_TOKEN or
 // GITHUB_TOKEN): the job's GITHUB_TOKEN, with issues: write.
 import { appendFile, readFile } from 'node:fs/promises';
 import { join } from 'node:path';

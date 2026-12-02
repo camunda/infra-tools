@@ -35,7 +35,7 @@ test('a line publishes from its from on, "*" publishes newer versions in no othe
   assert.equal(plan.versions[4].line, '*');
 });
 
-test('every line state decides its versions (D41)', async () => {
+test('every line state decides its versions', async () => {
   const tool = java({
     17: { retired: 'all' },
     21: { from: '21.0.12', versions: ['21.0.10+7'], ignoredVersions: ['21.0.13+5'], retired: ['21.0.12+8'], revisions: { '21.0.14+2': 2 }, reason: '21.0.13+5 fails' },
@@ -63,7 +63,7 @@ test('every line state decides its versions (D41)', async () => {
   ]);
 });
 
-test('every build of the same X.Y.Z is kept and ordered; identity is the exact string (D23)', async () => {
+test('every build of the same X.Y.Z is kept and ordered; identity is the exact string', async () => {
   const plan = await planTool(java({ 21: { from: '21.0.12' } }), {
     lookup: upstream(['21.0.12+101.0.LTS', '21.0.11+10.0.LTS', '21.0.12+8.0.LTS', '21.0.12+8.0.LTS']),
     tags: noTags,
@@ -119,7 +119,7 @@ const perArchJava = (lines, perArch, lookups = []) => {
   return { tool, lookup, names };
 };
 
-test('with {arch} in the package name, a version missing on one platform is published on the others (D62)', async () => {
+test('with {arch} in the package name, a version missing on one platform is published on the others', async () => {
   const lookups = [];
   const { tool, lookup, names } = perArchJava({ 21: { from: '21.0.12', versions: ['21.0.11+9'] } }, { x64: ['21.0.11+9', '21.0.12+8', '21.0.13+5'], aarch64: ['21.0.12+8'] }, lookups);
   const plan = await planTool(tool, { lookup, tags: noTags, now });
@@ -133,7 +133,7 @@ test('with {arch} in the package name, a version missing on one platform is publ
   assert.equal(plan.versions[1].missing, undefined);
 });
 
-test('a platform upstream adds is the next revision, which builds it and reuses the published platforms (D62)', async () => {
+test('a platform upstream adds is the next revision, which builds it and reuses the published platforms', async () => {
   const { tool, lookup } = perArchJava({ 21: { from: '21.0.12' } }, { x64: ['21.0.12+8', '21.0.13+5', '21.0.14+2'], aarch64: ['21.0.12+8', '21.0.13+5'] });
   const platforms = { 'java-21.0.12-8-r1': ['linux/amd64'], 'java-21.0.13-5-r1': ['linux/amd64', 'linux/arm64'], 'java-21.0.14-2-r1': ['linux/amd64'] };
   const plan = await planTool(tool, { lookup, tags: Object.keys(platforms), platformsOf: async (tag) => platforms[tag], now });
@@ -151,7 +151,7 @@ test('a platform upstream adds is the next revision, which builds it and reuses 
   });
 });
 
-test('a manual revision builds every platform only when above the highest published one (D62)', async () => {
+test('a manual revision builds every platform only when above the highest published one', async () => {
   // r2 added linux/arm64 to r1; a manual revision 2 is that one, published already; 3 builds every platform again.
   const tags = ['java-21.0.12-8-r1', 'java-21.0.12-8-r2'];
   const plan = (revision) => planTool(java({ 21: { from: '21.0.12', revisions: { '21.0.12+8': revision } } }), { lookup: upstream(['21.0.12+8']), tags, platformsOf: everyPlatform, now });
@@ -161,7 +161,7 @@ test('a manual revision builds every platform only when above the highest publis
   ]);
 });
 
-test('a version whose tag exists is published already; a revision bump plans the new tag (D10)', async () => {
+test('a version whose tag exists is published already; a revision bump plans the new tag', async () => {
   const tags = ['java-21.0.12-8-r1', 'java-21.0.13-5-r1'];
   const tool = java({ 21: { from: '21.0.12', revisions: { '21.0.13+5': 2 } }, '*': { from: '27.0.0' } });
   const plan = await planTool(tool, { lookup: upstream(['21.0.11+9', '21.0.12+8', '21.0.13+5', '27.0.0+35']), tags, platformsOf: everyPlatform, now });

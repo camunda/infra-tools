@@ -1,10 +1,10 @@
-// Plan of one tool (spec §5.3, D41): every upstream version gets a decision, publish, wait or skip, with its reason, and the
+// Plan of one tool: every upstream version gets a decision, publish, wait or skip, with its reason, and the
 // upstream project link (its source repository, else its homepage, else null) for the tool releases.
 import { renovateLookup, versioningFor } from './renovate.mjs';
 import { archFolder, lineFor, parseDuration, PLATFORMS, revisionOf } from './tool-definition.mjs';
 import { compareVersions, sortVersions, tagFor } from './versions.mjs';
 
-// A version is published as soon as one platform has it upstream, with the platforms it has (D62, ADR 0011): every planned
+// A version is published as soon as one platform has it upstream, with the platforms it has (ADR 0011): every planned
 // version has its platforms to build, and the ones upstream lacks (missing) with its upstream release date (released, null
 // without one), for the completeness check to report. Once published, a platform upstream adds is planned as the next revision
 // (the highest published one plus one): it builds only the platforms added and reuses the others from the tool image it replaces
@@ -113,7 +113,7 @@ async function upstreamVersions(tool, lookup, retryDelays) {
   return { upstream, link };
 }
 
-// A version's line rule (D41), in order: no line, retired or ignored, pinned (no stability or minAge check), outside from,
+// A version's line rule, in order: no line, retired or ignored, pinned (no stability or minAge check), outside from,
 // unstable, then new.
 function decide(line, version, scheme) {
   if (!line) return ['skip', 'in no line'];

@@ -2,7 +2,7 @@
 
 ## Likely causes
 
-- Upstream changed its archive name, layout or download URL from a version on: add an `if version ≥ X` branch in `tools/<tool>/install.sh` (D22).
+- Upstream changed its archive name, layout or download URL from a version on: add an `if version ≥ X` branch in `tools/<tool>/install.sh`.
 - The tool's test no longer matches the version (a renamed binary, a new version output, a new runtime requirement): adapt `tools/<tool>/test.sh`, or its `test.packages` in `tools/<tool>/tool.json`.
 - The shared build (`build/`, `scripts/build.mjs`, `scripts/lib/build.mjs`) changed and broke every version of a tool: fix the build.
 - The version is broken upstream (withdrawn, incomplete, or missing a file every other version has): ignore it.

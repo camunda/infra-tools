@@ -3,8 +3,8 @@ import { archOf, isRetired, PLATFORMS } from './tool-definition.mjs';
 import { compareVersions, folderVersion } from './versions.mjs';
 
 // Merges published results ({ version, line, revision, tag, platforms }) and the tool's retirements into its catalog entries.
-// An entry lists its platforms only when upstream lacks some (D62): none means every platform. Returns the new entries and one
-// conventional change per version for the record commit (spec §5.3, step 4): a revision that adds platforms publishes them.
+// An entry lists its platforms only when upstream lacks some: none means every platform. Returns the new entries and one
+// conventional change per version for the record commit: a revision that adds platforms publishes them.
 export function mergeCatalog(tool, entries, published, { now = new Date().toISOString() } = {}) {
   const merged = entries.map((e) => ({ ...e }));
   const changes = [];

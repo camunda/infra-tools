@@ -3,7 +3,7 @@
 ## Likely causes
 
 - The GitHub API kept failing past the retries (`HTTP 5xx`, `HTTP 429`), or the `tools.json` upload was cut (`uploads.github.com`): check [githubstatus.com](https://www.githubstatus.com); the next run writes the notes and uploads `tools.json` again, replacing a partial one.
-- The infra-releases App token lacks a permission (`HTTP 403`, `Resource not accessible by integration`): its `contents: write`, or `workflows: write` for a draft whose target changes a workflow file and is no longer a branch head (D64). Check the App's installation permissions.
+- The infra-releases App token lacks a permission (`HTTP 403`, `Resource not accessible by integration`): its `contents: write`, or `workflows: write` for a draft whose target changes a workflow file and is no longer a branch head. Check the App's installation permissions.
 - The draft was deleted or published by hand during the run (`HTTP 404`): see the release's state before running again.
 
 ## Procedure

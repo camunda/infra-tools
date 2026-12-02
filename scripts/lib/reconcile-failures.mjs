@@ -1,5 +1,5 @@
-// Failures of a reconciler run (spec §5.3, ADR 0012): the reports of its tool failures and run failures, as
-// scripts/failure-issues.mjs takes them ({ key, context, state, errors }), the gaps of its completeness check (R17) and the job
+// Failures of a reconciler run (ADR 0012): the reports of its tool failures and run failures, as
+// scripts/failure-issues.mjs takes them ({ key, context, state, errors }), the gaps of its completeness check and the job
 // summary of a build that failed.
 import { codeBlock, TOOL_FAILURE_LABEL } from './failure-issues.mjs';
 import { majorOf } from './versions.mjs';
@@ -17,7 +17,7 @@ export function logExcerpt(log) {
   return excerpt.length > EXCERPT_LENGTH ? excerpt.slice(-EXCERPT_LENGTH) : excerpt;
 }
 
-// The job summary of a build that failed (failure guidance, spec §5.8): the tool version, its failing step and log excerpt.
+// The job summary of a build that failed (failure guidance): the tool version, its failing step and log excerpt.
 export function buildFailureSummary({ tool, version, step, excerpt }) {
   return [
     `## ${tool} ${version}: the \`${step}\` step failed`,
@@ -31,7 +31,7 @@ export function buildFailureSummary({ tool, version, step, excerpt }) {
 
 // The tool images this run built (builds: the plan's builds.json, [{ tool, version, tag }]) that are still planned once its
 // builds are recorded (planTool's result per tool, plans), each with its failure in this run (failures: build.mjs --failure's
-// { tool, version, tag, step, excerpt }), or none: a gap (R17). Matched by tag: a version or revision planned since the run's
+// { tool, version, tag, step, excerpt }), or none: a gap. Matched by tag: a version or revision planned since the run's
 // plan (its minAge passed, new upstream, or a platform added upstream to a version it published) is the next run's; a failure
 // whose tool image is no longer planned (published) is no failure.
 function builtVersions({ plans, builds, failures }) {
@@ -65,7 +65,7 @@ function toolFailureReport(failed) {
 // - resolve: the failure issue keys this run checked (tool/<tool>, or tool/<tool>/<major> for a tool with a gap), whose open
 //   issue closes when no report has their key: every version of the key it built failed or is published. A gap's major is left
 //   as it is: its version was neither published nor failed;
-// - gaps: the versions this run built that are neither published nor failed (R17), which fail the completeness check;
+// - gaps: the versions this run built that are neither published nor failed, which fail the completeness check;
 // - stale: the reported push subjects that are no gap, reports an earlier attempt of the run left before a rerun of its build
 //   job published the version: they must not reach the failure issues.
 export function reconcileFailures({ plans, builds, failures, reported }) {
@@ -100,7 +100,7 @@ const RUN_STEPS = {
     state: 'Tool images pushed by this run are not in the catalog yet; the next run records every published tool image the catalog lacks.',
   },
   completeness: {
-    context: 'The completeness check (R17) found versions this run built neither published nor failed with their failure issue, or could not plan to check.',
+    context: 'The completeness check found versions this run built neither published nor failed with their failure issue, or could not plan to check.',
     state: 'The versions the error lists are not published; every run plans them again.',
   },
 };

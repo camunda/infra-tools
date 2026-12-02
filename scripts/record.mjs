@@ -1,5 +1,5 @@
 // Usage: node record.mjs --image <registry>/<repository> [--out <dir>]
-// Reconciler record (spec §5.3, step 4), once the run's builds are pushed: plans every tool again against upstream and the
+// Reconciler record, once the run's builds are pushed: plans every tool again against upstream and the
 // published tags in --image, and records every published version the catalog lacks (lib/reconcile.mjs recordRun), failing on
 // one built with another install block (its tool definition at the build commit its tool image carries). Run on the latest
 // main once superseded.sh found its tool definitions unchanged since the run's commit: those its builds used. Writes
