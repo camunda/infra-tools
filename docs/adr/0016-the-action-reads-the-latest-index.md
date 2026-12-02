@@ -13,6 +13,7 @@ Index changes are additive only. Every action since the first reads `latest`, so
 
 ## Consequences
 
+- A tool already in the tool cache still needs the index, which holds its layout: when no registry answers, the step fails even for present tools.
 - A `removed` version (ADR 0020) breaks exact pins at once: it leaves the next index, so a job selecting `node@26.10.0` fails when `latest` moves, not when its consumer next bumps the action. Renovate's data drops the version too (ADR 0019), so a bump arrives, but the job fails first.
 - The jobs of one workflow run may resolve different versions: `node@26` resolves against `latest` at the time of each job, and a release can land between two jobs. Exact selectors, or the `index` input with a digest, give every job the same version; the digest in the job summary shows which index each used.
 - A mirror and `ghcr.io` may serve different `latest` indexes for a while. Both are signed, and the minimum release (ADR 0017) rejects an older one.
