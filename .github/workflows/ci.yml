@@ -398,9 +398,8 @@ jobs:
         mvn --version | grep -F "Apache Maven "
         rm -rf "${RUNNER_TOOL_CACHE}/maven"
 
+    # The mirror's latest moved to an unsigned index: the action asks ghcr.io for latest instead, not for the mirror's digest.
     - name: Install maven with a mirror serving a forged index
-      id: forged
-      continue-on-error: true
       uses: ./.action-under-test
       env:
         INFRA_TOOLS_MIRROR: ${{ env.TEST_FORGED_MIRROR }}
@@ -409,10 +408,11 @@ jobs:
         tools: maven@3
         token: ${{ env.TEST_TOKEN }}
 
-    - name: Check a forged index fails
-      env:
-        OUTCOME: ${{ steps.forged.outcome }}
-      run: '[[ "${OUTCOME}" == failure ]]'
+    - name: Check maven came from ghcr.io's latest
+      run: |
+        jq -se --arg index "${TEST_INDEX_DIGEST}" '.[-1] | .outcome == "installed" and .registry == "ghcr.io" and .index == $index' \
+          "${RUNNER_TEMP}/ci-analytics/tool-installs.jsonl"
+        mvn --version | grep -F "Apache Maven "
 
   action-macos:
     name: Test action (macos-latest)
