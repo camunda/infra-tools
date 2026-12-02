@@ -1,115 +1,107 @@
-// Publishing a release index in a registry (scripts/index.mjs), against the fake registry.
+// A release in the registries (lib/publish-index.mjs): new tool images checked against their records, the index and its signature
+// artifact pushed, latest moved, each a no-op once done; against fake registries.
 import assert from 'node:assert/strict';
 import { after, beforeEach, test } from 'node:test';
-import { sha256 } from '../lib/oci.mjs';
-import { publishReleaseIndex } from '../lib/publish-index.mjs';
+import { ENVELOPE_ARTIFACT_TYPE, ENVELOPE_MEDIA_TYPE, indexEntriesOf, indexOf, signatureTag, toolsJson } from '../lib/contract.mjs';
+import { EMPTY_CONFIG, sha256 } from '../lib/oci.mjs';
+import { moveTag, pushIndex, pushSignature, readSignature, verifyEntries } from '../lib/publish-index.mjs';
 import { Registry } from '../lib/registry.mjs';
-import { parseToolDefinition } from '../lib/tool-definition.mjs';
-import { catalogEntry } from './catalog-entry.mjs';
 import { FakeRegistry, TOKEN } from './fake-registry.mjs';
+import { toolImage } from './release-fixtures.mjs';
 
-const maven = parseToolDefinition('maven', {
-  source: { datasource: 'maven' },
-  publish: { lines: { 3.9: { versions: ['3.9.16'], revisions: { '3.9.16': 2 } } } },
-  install: { addToPath: 'bin' },
-});
-const digest = (text) => sha256(Buffer.from(text));
-const layers = (name) => ({ 'linux/amd64': Buffer.from(`${name} amd64`), 'linux/arm64': Buffer.from(`${name} arm64`) });
-const summary = (entries) => entries.map((e) => `${e.platform} ${e.tool} ${e.version} r${e.revision} ${e.tag} ${e.archFolder} ${e.addToPath} ${e.digest}`).sort();
-
-let fake;
+let ghcr;
+let gar;
 let registry;
+let mirror;
 beforeEach(async () => {
-  await fake?.stop();
-  fake = new FakeRegistry();
-  await fake.start();
-  registry = new Registry(fake.repository, { token: TOKEN, scheme: 'http' });
+  await Promise.all([ghcr, gar].filter(Boolean).map((f) => f.stop()));
+  ghcr = new FakeRegistry();
+  gar = new FakeRegistry({ name: 'ci-30-162810/infra-tools/camunda/infra-tools', user: 'oauth2accesstoken' });
+  await Promise.all([ghcr.start(), gar.start()]);
+  registry = new Registry(ghcr.repository, { token: TOKEN, scheme: 'http' });
+  mirror = new Registry(gar.repository, { token: TOKEN, user: 'oauth2accesstoken', scheme: 'http' });
 });
-after(() => fake.stop());
+after(() => Promise.all([ghcr.stop(), gar.stop()]));
 
-const javaEntry = (platform) => ({
-  platform,
-  tool: 'java',
-  version: '21.0.12+8',
-  line: '21',
-  folderVersion: '21.0.12-8',
-  revision: 1,
-  tag: 'java-21.0.12-8-r1',
-  cacheFolder: 'Java_Temurin-Hotspot_jdk',
-  archFolder: platform === 'linux/amd64' ? 'x64' : 'aarch64',
-  addToPath: null,
-  digest: digest(`java ${platform}`),
-  size: 10,
-  mediaType: 'application/vnd.oci.image.layer.v1.tar+gzip',
-});
+const writes = (fake) => fake.requests.filter((r) => !r.startsWith('GET') && !r.startsWith('HEAD'));
 
-// The release index: previous release's index + catalog − retired versions.
-const javaTool = parseToolDefinition('java', {
-  source: { datasource: 'java-version' },
-  publish: { lines: { 21: { from: '21.0.12', retired: ['21.0.12+8'] } } },
-  install: { cacheFolder: 'Java_Temurin-Hotspot_jdk', archFolders: { amd64: 'x64', arm64: 'aarch64' } },
-});
-const releaseCatalogs = { java: [{ ...catalogEntry(javaTool, '21.0.12+8', 1, '21'), retired: true }], maven: [catalogEntry(maven, '3.9.16', 2, '3.9')] };
+test('new tool images are verified against their records: platform manifest digests, the layer, and every blob present', async () => {
+  const jq = toolImage(ghcr, 'jq', '1.8.1');
+  const node = toolImage(ghcr, 'node', '26.14.0', { platforms: ['linux/amd64'] });
+  await verifyEntries(registry, [{ tool: 'jq', item: jq }, { tool: 'node', item: node }]);
 
-test('a release index is the previous release index plus the catalog minus retired versions; older indexes keep them', async () => {
-  fake.addIndex('0.2.0-tools', [javaEntry('linux/amd64'), javaEntry('linux/arm64')]);
-  fake.addIndex('0.1.0-tools', []);
-  fake.addIndex('0.10.0-tools', []);
-  fake.addIndex('test-tools', []);
-  fake.addToolImage('maven-3.9.16-r2', layers('maven 3.9.16'));
-  const release = await publishReleaseIndex(registry, '0.3.0', { tools: [javaTool, maven], catalogs: releaseCatalogs });
-  assert.equal(release.previousVersion, '0.2.0');
-  assert.deepEqual(summary(release.before), summary(fake.indexEntries('0.2.0-tools')));
-  assert.deepEqual(summary(fake.indexEntries('0.3.0-tools')), [
-    `linux/amd64 maven 3.9.16 r2 maven-3.9.16-r2 x64 bin ${digest('maven 3.9.16 amd64')}`,
-    `linux/arm64 maven 3.9.16 r2 maven-3.9.16-r2 arm64 bin ${digest('maven 3.9.16 arm64')}`,
-  ]);
-  assert.deepEqual(summary(release.entries), summary(fake.indexEntries('0.3.0-tools')));
-  assert.equal(fake.indexEntries('0.2.0-tools').length, 2);
+  const moved = toolImage(ghcr, 'node', '26.13.1');
+  ghcr.addToolImage(moved.tag, { 'linux/amd64': Buffer.from('rebuilt'), 'linux/arm64': Buffer.from('node-26.13.1-r1 linux/arm64') });
+  const missing = { ...toolImage(ghcr, 'jq', '1.8.2'), tag: 'jq-1.8.2-r9' };
+  const lost = toolImage(ghcr, 'jq', '1.8.3');
+  ghcr.blobs.delete(lost.platforms['linux/arm64'].digest);
+  const resized = toolImage(ghcr, 'jq', '1.8.4');
+  resized.platforms['linux/amd64'].size += 1;
+  const amd64 = (item) => item.platforms['linux/amd64'];
+  await assert.rejects(verifyEntries(registry, [moved, missing, lost, resized].map((item) => ({ tool: item.tag.split('-')[0], item }))), {
+    message: [
+      `node 26.13.1: node-26.13.1-r1 linux/amd64 manifest is ${ghcr.manifest(moved.tag).manifests[0].digest}, recorded: ${amd64(moved).manifest}`,
+      `jq 1.8.2: ${registry.repository}:jq-1.8.2-r9 not found`,
+      `jq 1.8.3 linux/arm64: blob ${lost.platforms['linux/arm64'].digest} missing on ${registry.repository}`,
+      `jq 1.8.4 linux/amd64: layer [["${amd64(resized).digest}",${amd64(resized).size - 1},"application/vnd.oci.image.layer.v1.tar+gzip"]], recorded: [["${amd64(resized).digest}",${amd64(resized).size},"application/vnd.oci.image.layer.v1.tar+gzip"]]`,
+    ].join('\n'),
+  });
 });
 
-test('a release index uploads no layer: it references the tool image layers already pushed', async () => {
-  fake.addToolImage('maven-3.9.16-r2', layers('maven 3.9.16'));
-  const blobs = fake.blobs.size;
-  await publishReleaseIndex(registry, '0.1.0', { tools: [javaTool, maven], catalogs: releaseCatalogs });
-  // The empty config of the index manifests, at most.
-  assert.ok(fake.blobs.size - blobs <= 1);
-  assert.ok(fake.requests.filter((r) => r.startsWith('POST ')).length <= 1);
+test('the index of tools.json is pushed once as <release>-tools; a tag pointing elsewhere is replaced', async () => {
+  const tools = toolsJson('2.0.0', { jq: [toolImage(ghcr, 'jq', '1.8.1')] });
+  const { digest } = indexOf(tools);
+  assert.deepEqual(await pushIndex(registry, tools), { digest, pushed: true });
+  assert.equal(await registry.digest('2.0.0-tools'), digest);
+  assert.deepEqual(ghcr.indexEntries('2.0.0-tools'), indexEntriesOf(tools));
+  ghcr.requests = [];
+  assert.deepEqual(await pushIndex(registry, tools), { digest, pushed: false });
+  assert.deepEqual(writes(ghcr), []);
+
+  const lines = [];
+  const other = toolsJson('2.0.0', { jq: [toolImage(ghcr, 'jq', '1.8.2')] });
+  await pushIndex(registry, other);
+  assert.equal((await pushIndex(registry, tools, { log: (l) => lines.push(l) })).pushed, true);
+  assert.deepEqual(lines, [`replaced ${registry.repository}:2.0.0-tools (${indexOf(other).digest} → ${digest})`]);
 });
 
-test('the first release has no previous index', async () => {
-  fake.addToolImage('maven-3.9.16-r2', layers('maven 3.9.16'));
-  const release = await publishReleaseIndex(registry, '0.1.0', { tools: [javaTool, maven], catalogs: releaseCatalogs });
-  assert.equal(release.previousVersion, undefined);
-  assert.deepEqual(release.before, []);
-  assert.equal(fake.indexEntries('0.1.0-tools').length, 2);
+test("on a mirror, the index's layers the mirror lacks are copied from the source first", async () => {
+  const tools = toolsJson('2.0.0', { jq: [toolImage(ghcr, 'jq', '1.8.1')] });
+  const lines = [];
+  await pushIndex(mirror, tools, { source: registry, log: (l) => lines.push(l) });
+  assert.equal(await mirror.digest('2.0.0-tools'), indexOf(tools).digest);
+  for (const e of indexEntriesOf(tools)) assert.deepEqual(gar.blobs.get(e.digest), ghcr.blobs.get(e.digest));
+  assert.equal(lines.length, 2);
 });
 
-test('the previous release is found among index tags listed over several pages', async () => {
-  fake.pageSize = 2;
-  for (const version of ['0.1.0', '0.2.0', '0.3.0', '0.4.0', '1.0.0']) fake.addIndex(`${version}-tools`, []);
-  fake.addToolImage('maven-3.9.16-r2', layers('maven 3.9.16'));
-  const release = await publishReleaseIndex(registry, '0.5.0', { tools: [javaTool, maven], catalogs: releaseCatalogs });
-  assert.equal(release.previousVersion, '0.4.0');
+test('the signature artifact is an OCI manifest holding the envelope, tagged after the index digest; pushed once', async () => {
+  const { digest } = indexOf(toolsJson('2.0.0', { jq: [toolImage(ghcr, 'jq', '1.8.1')] }));
+  const envelope = Buffer.from('{"statement":"e30=","signatures":[]}\n');
+  assert.equal(await readSignature(registry, digest), null);
+  assert.equal(await pushSignature(registry, digest, envelope), true);
+  assert.deepEqual(ghcr.manifest(signatureTag(digest)), {
+    schemaVersion: 2,
+    mediaType: 'application/vnd.oci.image.manifest.v1+json',
+    artifactType: ENVELOPE_ARTIFACT_TYPE,
+    config: EMPTY_CONFIG,
+    layers: [{ mediaType: ENVELOPE_MEDIA_TYPE, digest: sha256(envelope), size: envelope.length }],
+  });
+  assert.deepEqual(await readSignature(registry, digest), envelope);
+  ghcr.requests = [];
+  assert.equal(await pushSignature(registry, digest, envelope), false);
+  assert.deepEqual(writes(ghcr), []);
+  const other = Buffer.from('{"statement":"e30=","signatures":[{}]}\n');
+  assert.equal(await pushSignature(registry, digest, other), true);
+  assert.deepEqual(await readSignature(registry, digest), other);
 });
 
-test('a catalog version without its tag fails the release and pushes no index', async () => {
-  await assert.rejects(publishReleaseIndex(registry, '0.1.0', { tools: [javaTool, maven], catalogs: releaseCatalogs }), { message: 'maven 3.9.16: tag maven-3.9.16-r2 not found' });
-  assert.equal(fake.manifest('0.1.0-tools'), undefined);
-});
-
-test('a release index already pushed with the same digest is not pushed again; a changed one replaces it', async () => {
-  fake.addToolImage('maven-3.9.16-r2', layers('maven 3.9.16'));
-  const first = await publishReleaseIndex(registry, '0.1.0', { tools: [javaTool, maven], catalogs: releaseCatalogs });
-  assert.equal(first.pushed, true);
-  fake.requests = [];
-  const again = await publishReleaseIndex(registry, '0.1.0', { tools: [javaTool, maven], catalogs: releaseCatalogs });
-  assert.deepEqual({ pushed: again.pushed, digest: again.digest }, { pushed: false, digest: first.digest });
-  assert.deepEqual(fake.requests.filter((r) => r.startsWith('PUT') || r.startsWith('POST')), []);
-  // A draft retargeted to a commit whose catalog changed.
-  fake.addToolImage('maven-3.9.17-r1', layers('maven 3.9.17'));
-  const catalogs = { ...releaseCatalogs, maven: [...releaseCatalogs.maven, catalogEntry(maven, '3.9.17', 1, '3.9')] };
-  const retargeted = await publishReleaseIndex(registry, '0.1.0', { tools: [javaTool, maven], catalogs });
-  assert.equal(retargeted.pushed, true);
-  assert.equal(fake.indexEntries('0.1.0-tools').length, 4);
+test('latest moves to an index by digest, read from the same registry, once', async () => {
+  const tools = toolsJson('2.0.0', { jq: [toolImage(ghcr, 'jq', '1.8.1')] });
+  const { digest } = await pushIndex(registry, tools);
+  assert.equal(await moveTag(registry, 'latest', digest), true);
+  assert.equal(await registry.digest('latest'), digest);
+  ghcr.requests = [];
+  assert.equal(await moveTag(registry, 'latest', digest), false);
+  assert.deepEqual(writes(ghcr), []);
+  await assert.rejects(moveTag(mirror, 'latest', digest), /HTTP 404/);
 });

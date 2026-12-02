@@ -1,83 +1,180 @@
+// The release's tools.json, built on the previous signed release (PLAN.md D7), its checks, notes and Renovate files.
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
-import { buildIndex, latestReleaseVersion, previousRelease, releaseBody, releaseNotes, toolsJson, draftRelease } from '../lib/release.mjs';
-import { parseToolDefinition } from '../lib/tool-definition.mjs';
+import { readFile } from 'node:fs/promises';
+import { after, test } from 'node:test';
+import { indexOf, parseToolsJson, toolsJson } from '../lib/contract.mjs';
+import {
+  buildReleaseTools,
+  draftRelease,
+  keyringAt,
+  latestReleaseVersion,
+  newEntries,
+  pagesFiles,
+  previousRelease,
+  releaseBody,
+  releaseInProgress,
+  releaseNotes,
+  releaseTools,
+  verifyReleaseAssets,
+} from '../lib/release.mjs';
+import { keyPair, keyringFiles, record, signedAssets, tempRepo, toolDefinition, versionItem } from './release-fixtures.mjs';
 
-const java = parseToolDefinition('java', {
-  source: { datasource: 'java-version' },
-  publish: { lines: { 17: { retired: 'all' }, 21: { from: '21.0.12' } } },
-  install: { cacheFolder: 'Java_Temurin-Hotspot_jdk', archFolders: { amd64: 'x64', arm64: 'aarch64' } },
-});
-const maven = parseToolDefinition('maven', { source: { datasource: 'maven' }, publish: { lines: { '*': { from: '3.9.16' } } }, install: { addToPath: 'bin' } });
+const repos = [];
+after(() => Promise.all(repos.map((r) => r.remove())));
+const repo = async () => {
+  const r = await tempRepo();
+  repos.push(r);
+  return r;
+};
+const versions = (tools) => Object.entries(tools.tools).flatMap(([tool, items]) => items.map((i) => `${tool} ${i.version} r${i.revision}`));
+const published = (tag, extra = {}) => ({ id: tag.length, name: tag, tag_name: tag, target_commitish: 'main', draft: false, prerelease: false, ...extra });
 
-const catalogEntry = (tool, version, revision, extra = {}) => ({
-  version,
-  line: extra.line ?? '*',
-  folderVersion: version.replaceAll('+', '-'),
-  revision,
-  tag: `${tool.name}-${version.replaceAll('+', '-')}-r${revision}`,
-  ...tool.install,
-  publishedAt: '2026-10-01T00:00:00.000Z',
-  ...extra,
-});
-const layer = (digest) => ({ digest, size: 100, mediaType: 'application/vnd.oci.image.layer.v1.tar+gzip' });
-const layersOf = (tag) => ({ 'linux/amd64': layer(`sha256:${tag}-amd64`), 'linux/arm64': layer(`sha256:${tag}-arm64`) });
-
-test('the index lists every catalog version per platform with its layer and tool cache layout', () => {
-  const entries = buildIndex({
-    tools: [java, maven],
-    catalogs: { java: [catalogEntry(java, '21.0.12+8', 1, { line: '21' })], maven: [catalogEntry(maven, '3.9.16', 1)] },
-    previousIndex: [],
-    layers: { 'java-21.0.12-8-r1': layersOf('j'), 'maven-3.9.16-r1': layersOf('m') },
+test('the latest release is the X.Y.Z of the latest published GitHub release; none, or a tool release marked latest, fails', () => {
+  assert.equal(latestReleaseVersion({ tag_name: '1.1.0' }), '1.1.0');
+  // GET /releases/latest is a 404 (null) before the first release is published.
+  assert.throws(() => latestReleaseVersion(null), { message: 'no published release: GitHub has no latest release' });
+  assert.throws(() => latestReleaseVersion({ tag_name: 'maven-3.9.16-r1' }), {
+    message: 'the latest GitHub release maven-3.9.16-r1 is not a release X.Y.Z: mark the latest X.Y.Z as latest',
   });
-  assert.deepEqual(entries[0], {
-    platform: 'linux/amd64', tool: 'java', version: '21.0.12+8', line: '21', folderVersion: '21.0.12-8', revision: 1, tag: 'java-21.0.12-8-r1',
-    cacheFolder: 'Java_Temurin-Hotspot_jdk', archFolder: 'x64', addToPath: null, ...layer('sha256:j-amd64'),
-  });
-  assert.deepEqual(entries.map((e) => `${e.tool} ${e.version} ${e.platform} ${e.archFolder} ${e.addToPath}`), [
-    'java 21.0.12+8 linux/amd64 x64 null',
-    'java 21.0.12+8 linux/arm64 aarch64 null',
-    'maven 3.9.16 linux/amd64 x64 bin',
-    'maven 3.9.16 linux/arm64 arm64 bin',
-  ]);
 });
 
-test('the index keeps previous versions, takes new revisions and drops retired versions; older indexes are untouched', () => {
-  const previousLayers = { 'java-17.0.18-8-r1': layersOf('p17'), 'java-21.0.12-8-r1': layersOf('p21'), 'maven-3.9.15-r1': layersOf('m15') };
-  const previous = buildIndex({
-    tools: [parseToolDefinition('java', { source: { datasource: 'java-version' }, publish: { lines: { 17: { from: '17.0.18' }, 21: { from: '21.0.12' } } } }), maven],
-    catalogs: { java: [catalogEntry(java, '17.0.18+8', 1, { line: '17' }), catalogEntry(java, '21.0.12+8', 1, { line: '21' })], maven: [catalogEntry(maven, '3.9.15', 1)] },
-    previousIndex: [],
-    layers: previousLayers,
-  });
-  const before = structuredClone(previous);
-  const entries = buildIndex({
-    tools: [java, maven],
-    catalogs: {
-      java: [catalogEntry(java, '17.0.18+8', 1, { line: '17', retired: true }), catalogEntry(java, '21.0.12+8', 2, { line: '21' })],
-      maven: [],
-    },
-    previousIndex: previous,
-    layers: { 'java-21.0.12-8-r2': layersOf('n21') },
-  });
-  assert.deepEqual(entries.map((e) => `${e.tool} ${e.version} r${e.revision} ${e.digest}`), [
-    'java 21.0.12+8 r2 sha256:n21-amd64',
-    'java 21.0.12+8 r2 sha256:n21-arm64',
-    'maven 3.9.15 r1 sha256:m15-amd64',
-    'maven 3.9.15 r1 sha256:m15-arm64',
-  ]);
-  assert.deepEqual(previous, before);
+test('the draft release is the only draft; tool releases and published releases are not drafts', () => {
+  assert.equal(draftRelease([published('1.1.0'), published('maven-3.9.16-r1')], 'camunda/infra-tools'), null);
+  const draft = published('1.2.0', { id: 7, draft: true });
+  assert.equal(draftRelease([published('1.1.0'), draft, published('maven-3.9.16-r1')], 'camunda/infra-tools'), draft);
 });
 
-test('a catalog version without its tag or a platform layer, or a changed layer without a higher revision, fails the index', () => {
-  const build = (catalog, layers, previous = []) => () => buildIndex({ tools: [maven], catalogs: { maven: catalog }, previousIndex: previous, layers });
-  assert.throws(build([catalogEntry(maven, '3.9.16', 1)], {}), { message: 'maven 3.9.16: tag maven-3.9.16-r1 not found' });
-  assert.throws(build([catalogEntry(maven, '3.9.16', 1)], { 'maven-3.9.16-r1': { 'linux/amd64': layer('sha256:a') } }), {
-    message: 'maven 3.9.16: tag maven-3.9.16-r1 has no layer for linux/arm64',
+test('a second draft fails, naming every draft, instead of being published later', () => {
+  const releases = [published('1.2.0', { id: 5, draft: true }), published('1.3.0', { id: 6, draft: true })];
+  assert.throws(() => draftRelease(releases, 'camunda/infra-tools'), { message: '2 draft releases, 1 at most: 1.2.0 (id 5, tag name 1.2.0), 1.3.0 (id 6, tag name 1.3.0)' });
+});
+
+test('a draft that lost its tag name fails, with the command that restores it, instead of being skipped', () => {
+  // An update of a draft without its tag name resets it to untagged-<hash>.
+  const draft = { id: 7, name: 'v1.2.0', tag_name: 'untagged-4f1cdd3a73e23735f2b7', target_commitish: '1279cdf', draft: true };
+  assert.throws(() => draftRelease([draft], 'camunda/infra-tools'), {
+    message:
+      'draft release v1.2.0 (id 7) has tag name untagged-4f1cdd3a73e23735f2b7, not X.Y.Z: restore it with ' +
+      'gh api -X PATCH repos/camunda/infra-tools/releases/7 -f tag_name=<X.Y.Z> -f target_commitish=1279cdf, then run the workflow',
   });
-  const previous = buildIndex({ tools: [maven], catalogs: { maven: [catalogEntry(maven, '3.9.16', 1)] }, previousIndex: [], layers: { 'maven-3.9.16-r1': layersOf('old') } });
-  assert.throws(build([catalogEntry(maven, '3.9.16', 1)], { 'maven-3.9.16-r1': layersOf('new') }, previous), {
-    message: 'maven 3.9.16 (linux/amd64): layer changed without a higher revision (r1 → r1)\nmaven 3.9.16 (linux/arm64): layer changed without a higher revision (r1 → r1)',
+});
+
+test('the previous release is the highest published X.Y.Z below the release, by number: never a draft, a prerelease or a tool release', () => {
+  const releases = [published('0.2.0'), published('0.10.0'), published('0.9.0'), published('0.11.0', { draft: true }), published('0.12.0', { prerelease: true }), published('maven-3.9.16-r1')];
+  assert.equal(previousRelease(releases, '0.11.0').tag_name, '0.10.0');
+  assert.equal(previousRelease(releases, '0.10.0').tag_name, '0.9.0');
+  assert.equal(previousRelease(releases, '0.2.0'), null);
+  assert.equal(previousRelease(releases).tag_name, '0.10.0');
+});
+
+test('the release in progress is the draft, else the latest published release, at its tag; none before the first release', () => {
+  const draft = published('1.2.0', { draft: true, target_commitish: 'abc' });
+  assert.deepEqual(releaseInProgress([published('1.1.0'), draft], 'o/r'), { version: '1.2.0', release: draft, draft: true, ref: 'abc' });
+  assert.deepEqual(releaseInProgress([published('1.0.0'), published('1.1.0')], 'o/r'), { version: '1.1.0', release: published('1.1.0'), draft: false, ref: 'refs/tags/1.1.0' });
+  assert.equal(releaseInProgress([published('jq-1.8.1-r1')], 'o/r'), null);
+});
+
+test('the first signed release is built from every record, minus the removed versions (bootstrap)', async () => {
+  const r = await repo();
+  const target = await r.commit({
+    'tools/jq/tool.json': toolDefinition(),
+    'tools/node/tool.json': toolDefinition(['26.12.0']),
+    'published/jq.json': record(versionItem('jq', '1.8.1')),
+    'published/node.json': record(versionItem('node', '26.12.0'), versionItem('node', '26.13.1', { revision: 2 })),
+    'published/README.md': 'not a record',
+  });
+  const tools = releaseTools(r.git, { version: '2.0.0', target, previous: null });
+  assert.deepEqual(versions(tools), ['jq 1.8.1 r1', 'node 26.13.1 r2']);
+  assert.equal(tools.release, '2.0.0');
+  assert.deepEqual(parseToolsJson(Buffer.from(JSON.stringify(tools))), tools);
+  assert.equal('publishedAt' in tools.tools.jq[0], false);
+});
+
+test('a release is the previous tools.json + the records changed since its tag − the removed versions at the target', async () => {
+  const r = await repo();
+  const jq = record(versionItem('jq', '1.8.1'), versionItem('jq', '1.8.0'));
+  await r.commit({ 'tools/jq/tool.json': toolDefinition(), 'tools/node/tool.json': toolDefinition(), 'published/jq.json': jq, 'published/node.json': record(versionItem('node', '26.12.0'), versionItem('node', '26.13.1')) });
+  r.tag('2.0.0');
+  // The previous release carries what it signed: jq 1.8.0 was not in it, and its record did not change since.
+  const previous = { version: '2.0.0', tools: toolsJson('2.0.0', { jq: [versionItem('jq', '1.8.1')], node: [versionItem('node', '26.12.0'), versionItem('node', '26.13.1')] }) };
+  const target = await r.commit({
+    'tools/node/tool.json': toolDefinition(['26.12.0']),
+    'published/node.json': record(versionItem('node', '26.12.0'), versionItem('node', '26.13.1', { revision: 2 }), versionItem('node', '26.14.0')),
+  });
+  const tools = releaseTools(r.git, { version: '2.1.0', target, previous });
+  assert.deepEqual(versions(tools), ['jq 1.8.1 r1', 'node 26.13.1 r2', 'node 26.14.0 r1']);
+  assert.deepEqual(newEntries(previous.tools, tools).map(({ tool, item }) => `${tool} ${item.tag}`), ['node node-26.13.1-r2', 'node node-26.14.0-r1']);
+  assert.deepEqual(newEntries(null, tools).length, 3);
+});
+
+test('a released version changed without a higher revision fails the release; a deleted record removes nothing', async () => {
+  const r = await repo();
+  await r.commit({ 'tools/jq/tool.json': toolDefinition(), 'published/jq.json': record(versionItem('jq', '1.8.1')) });
+  r.tag('2.0.0');
+  const previous = { version: '2.0.0', tools: toolsJson('2.0.0', { jq: [versionItem('jq', '1.8.1')] }) };
+  const changed = await r.commit({ 'published/jq.json': record(versionItem('jq', '1.8.1', { seed: 'rebuilt' })) });
+  assert.throws(() => releaseTools(r.git, { version: '2.1.0', target: changed, previous }), /jq 1\.8\.1: r1 changed without a higher revision/);
+  const deleted = await r.commit({ 'published/jq.json': null });
+  assert.deepEqual(versions(releaseTools(r.git, { version: '2.1.0', target: deleted, previous })), ['jq 1.8.1 r1']);
+});
+
+test('a previous tools.json is trusted only once its envelope verifies with the keyring and names this release and these bytes', async () => {
+  const [key, other] = [keyPair(), keyPair()];
+  const keyring = { [key.keyId]: key.publicKeyPem };
+  const tools = toolsJson('2.0.0', { jq: [versionItem('jq', '1.8.1')] });
+  const assets = await signedAssets(tools, [key]);
+  assert.deepEqual(verifyReleaseAssets('2.0.0', assets, keyring).tools, tools);
+  assert.deepEqual(verifyReleaseAssets('2.0.0', assets, keyring).keyIds, [key.keyId]);
+  // Forged: signed by a key outside the keyring, or a statement changed after signing.
+  const unknown = await signedAssets(tools, [other]);
+  assert.throws(() => verifyReleaseAssets('2.0.0', unknown, keyring), /release 2\.0\.0: index\.envelope\.json: envelope: no valid signature from a known key/);
+  const forged = JSON.parse(assets.envelope);
+  forged.statement = Buffer.from(Buffer.from(forged.statement, 'base64').toString().replace('2.0.0', '2.0.1')).toString('base64');
+  assert.throws(() => verifyReleaseAssets('2.0.0', { ...assets, envelope: Buffer.from(JSON.stringify(forged)) }, keyring), /no valid signature/);
+  // Rolled back: an older release's assets, validly signed, served as this release's.
+  assert.throws(() => verifyReleaseAssets('2.1.0', assets, keyring), { message: 'release 2.1.0: index.envelope.json is signed for release 2.0.0' });
+  // Another tools.json under a valid envelope.
+  const swapped = { ...assets, tools: Buffer.from(assets.tools.toString().replace('"1.8.1"', '"1.8.1" ')) };
+  assert.throws(() => verifyReleaseAssets('2.0.0', swapped, keyring), /release 2\.0\.0: tools\.json is not the one signed/);
+  // A statement signed for tools.json bytes that name another release, or make another index.
+  const misnamed = await signedAssets(toolsJson('1.0.0', tools.tools), [key], { release: '2.0.0' });
+  assert.throws(() => verifyReleaseAssets('2.0.0', misnamed, keyring), { message: 'release 2.0.0: tools.json is of release 1.0.0' });
+  assert.throws(() => verifyReleaseAssets('2.0.0', { tools: assets.tools, envelope: null }, keyring), { message: 'release 2.0.0: no index.envelope.json asset' });
+});
+
+test('the previous release is verified with the keyring at its tag, not a key added since', async () => {
+  const [key, later] = [keyPair(), keyPair()];
+  const r = await repo();
+  await r.commit({ 'tools/jq/tool.json': toolDefinition(), 'published/jq.json': record(versionItem('jq', '1.8.1')), ...keyringFiles(key) });
+  r.tag('2.0.0');
+  const target = await r.commit({ 'published/jq.json': record(versionItem('jq', '1.8.1'), versionItem('jq', '1.8.2')), ...keyringFiles(later) });
+  assert.deepEqual(Object.keys(keyringAt(r.git, target)).sort(), [key.keyId, later.keyId].sort());
+  const previousTools = toolsJson('2.0.0', { jq: [versionItem('jq', '1.8.1')] });
+  const releases = [published('2.0.0', { id: 1 })];
+  const github = (assets) => ({ asset: async (release, name) => (release.tag_name === '2.0.0' ? (assets[{ 'tools.json': 'tools', 'index.envelope.json': 'envelope' }[name]] ?? null) : null) });
+  const built = await buildReleaseTools(github(await signedAssets(previousTools, [key])), r.git, releases, { version: '2.1.0', ref: target });
+  assert.deepEqual(versions(built.tools), ['jq 1.8.1 r1', 'jq 1.8.2 r1']);
+  assert.equal(built.previous.version, '2.0.0');
+  await assert.rejects(buildReleaseTools(github(await signedAssets(previousTools, [later])), r.git, releases, { version: '2.1.0', ref: target }), /no valid signature from a known key/);
+  await assert.rejects(buildReleaseTools(github({}), r.git, releases, { version: '2.1.0', ref: target }), { message: 'release 2.0.0: no tools.json asset' });
+  // Without the previous release's tag, as in a shallow clone, the release fails.
+  await assert.rejects(buildReleaseTools(github({}), r.git, [published('1.9.0')], { version: '2.1.0', ref: target }), /refs\/tags\/1\.9\.0: no such commit/);
+});
+
+test('the index digest is a pure function of tools.json (golden)', async () => {
+  const bytes = await readFile(new URL('fixtures/release/tools.json', import.meta.url));
+  const tools = parseToolsJson(bytes);
+  assert.equal(indexOf(tools).digest, 'sha256:be84311d9adb71bbf04ce62598df9ff7e4470b24f730415eb79864822a3a54a1');
+});
+
+test('the Renovate files list every released version with the time its record says it was published', async () => {
+  const r = await repo();
+  const target = await r.commit({ 'published/node.json': record(versionItem('node', '26.13.1', { publishedAt: '2026-11-19T05:00:00.000Z' }), versionItem('node', '26.14.0')) });
+  const tools = toolsJson('2.1.0', { node: [versionItem('node', '26.13.1'), versionItem('node', '26.14.0')], jq: [versionItem('jq', '1.8.1')] });
+  assert.deepEqual(pagesFiles(r.git, target, tools), {
+    'jq.json': `${JSON.stringify({ releases: [{ version: '1.8.1' }] }, null, 2)}\n`,
+    'node.json': `${JSON.stringify({ releases: [{ version: '26.13.1', releaseTimestamp: '2026-11-19T05:00:00.000Z' }, { version: '26.14.0', releaseTimestamp: '2026-12-01T00:00:00.000Z' }] }, null, 2)}\n`,
+    'release.json': '{"release":"2.1.0"}\n',
   });
 });
 
@@ -86,7 +183,7 @@ const indexEntry = (tool, version, revision, platform, digest, line = '*') => ({
 });
 const both = (tool, version, revision, digest, line) => ['linux/amd64', 'linux/arm64'].map((p) => indexEntry(tool, version, revision, p, `${digest}-${p}`, line));
 
-test('release notes list added, replaced and retired versions once per version, with tool release links', () => {
+test('release notes list added, replaced and removed versions once per version, with tool release links', () => {
   const before = [...both('node', '24.19.0', 1, 'a', '24'), ...both('node', '26.11.1', 1, 'b', '26'), ...both('maven', '3.9.16', 1, 'm')];
   const after = [...both('node', '26.11.1', 2, 'c', '26'), ...both('node', '26.11.2', 1, 'd', '26'), ...both('maven', '3.9.16', 1, 'm')];
   assert.equal(releaseNotes({ version: '0.2.0', previousVersion: '0.1.0', repository: 'camunda/infra-tools', before, after }), [
@@ -104,7 +201,7 @@ test('release notes list added, replaced and retired versions once per version, 
     '| --- | --- | --- | --- | --- |',
     '| node | 26.11.1 | 26 | r1 → r2 | [node-26.11.1-r2](https://github.com/camunda/infra-tools/releases/tag/node-26.11.1-r2) |',
     '',
-    '### ➖ Retired',
+    '### ➖ Removed',
     '',
     '| Tool | Version | Line | Tool release |',
     '| --- | --- | --- | --- |',
@@ -122,71 +219,6 @@ test('the first release has no previous index, and a release without tool change
   );
 });
 
-test('the previous release is the highest X.Y.Z index below the release, by number', () => {
-  const tags = ['0.2.0-tools', '0.10.0-tools', '0.9.0-tools', 'test-tools', 'maven-3.9.16-r1', '1.0.0-tools'];
-  assert.equal(previousRelease(tags, '0.11.0'), '0.10.0');
-  assert.equal(previousRelease(tags, '0.10.0'), '0.9.0');
-  assert.equal(previousRelease(tags, '0.2.0'), undefined);
-});
-
-test('the latest release is the X.Y.Z of the latest published GitHub release; none, or a tool release marked latest, fails', () => {
-  assert.equal(latestReleaseVersion({ tag_name: '1.1.0' }), '1.1.0');
-  // GET /releases/latest is a 404 (null) before the first release is published.
-  assert.throws(() => latestReleaseVersion(null), { message: 'no published release: GitHub has no latest release' });
-  assert.throws(() => latestReleaseVersion({ tag_name: 'maven-3.9.16-r1' }), {
-    message: 'the latest GitHub release maven-3.9.16-r1 is not a release X.Y.Z: mark the latest X.Y.Z as latest',
-  });
-});
-
-test('the draft release is the only draft; tool releases and published releases are not drafts', () => {
-  const release = (tag, extra = {}) => ({ id: 1, name: tag, tag_name: tag, target_commitish: 'abc123', draft: false, ...extra });
-  assert.equal(draftRelease([release('1.1.0'), release('maven-3.9.16-r1')], 'camunda/infra-tools'), null);
-  const draft = release('1.2.0', { id: 7, draft: true });
-  assert.equal(draftRelease([release('1.1.0'), draft, release('maven-3.9.16-r1')], 'camunda/infra-tools'), draft);
-});
-
-test('a second draft fails, naming every draft, instead of being published later', () => {
-  const releases = [
-    { id: 5, name: '1.2.0', tag_name: '1.2.0', target_commitish: 'aaa', draft: true },
-    { id: 6, name: '1.3.0', tag_name: '1.3.0', target_commitish: 'bbb', draft: true },
-  ];
-  assert.throws(() => draftRelease(releases, 'camunda/infra-tools'), {
-    message: '2 draft releases, 1 at most (ADR 0013): 1.2.0 (id 5, tag name 1.2.0), 1.3.0 (id 6, tag name 1.3.0)',
-  });
-});
-
-test('a draft that lost its tag name fails, with the command that restores it, instead of being skipped', () => {
-  // An update of a draft without its tag name resets it to untagged-<hash>.
-  const draft = { id: 7, name: 'v1.2.0', tag_name: 'untagged-4f1cdd3a73e23735f2b7', target_commitish: '1279cdf', draft: true };
-  assert.throws(() => draftRelease([draft], 'camunda/infra-tools'), {
-    message:
-      'draft release v1.2.0 (id 7) has tag name untagged-4f1cdd3a73e23735f2b7, not X.Y.Z: restore it with ' +
-      'gh api -X PATCH repos/camunda/infra-tools/releases/7 -f tag_name=<X.Y.Z> -f target_commitish=1279cdf, then run the workflow',
-  });
-});
-
-test('tools.json lists every tool version of the index per platform with its tag, layer digest and size', () => {
-  const entries = [...both('maven', '3.9.16', 2, 'm', '3.9'), ...both('java', '21.0.12+8', 1, 'j', '21')].map((e) => ({ ...e, size: 100 }));
-  assert.deepEqual(toolsJson({ version: '0.3.0', image: 'ghcr.io/camunda/infra-tools', entries }), {
-    release: '0.3.0',
-    index: 'ghcr.io/camunda/infra-tools:0.3.0-tools',
-    tools: {
-      java: [
-        {
-          version: '21.0.12+8', line: '21', revision: 1, tag: 'java-21.0.12-8-r1',
-          platforms: { 'linux/amd64': { digest: 'j-linux/amd64', size: 100 }, 'linux/arm64': { digest: 'j-linux/arm64', size: 100 } },
-        },
-      ],
-      maven: [
-        {
-          version: '3.9.16', line: '3.9', revision: 2, tag: 'maven-3.9.16-r2',
-          platforms: { 'linux/amd64': { digest: 'm-linux/amd64', size: 100 }, 'linux/arm64': { digest: 'm-linux/arm64', size: 100 } },
-        },
-      ],
-    },
-  });
-});
-
 test('the release notes get the tool tables after the changelog of release-please, once', () => {
   const changelog = '## [0.3.0](https://example.com/compare/0.2.0...0.3.0) (2026-11-19)\n\n### Features\n\n* **maven:** publish 3.9.16\n';
   const notes = 'Index: `0.3.0-tools`, previous: `0.2.0-tools`\n\nNo tool changes.\n';
@@ -195,14 +227,4 @@ test('the release notes get the tool tables after the changelog of release-pleas
   // A rerun replaces the tables.
   assert.equal(releaseBody(body, 'other\n'), `${changelog}\n<!-- infra-tools: tools -->\n## Tools\n\nother\n`);
   assert.equal(releaseBody(null, notes), `<!-- infra-tools: tools -->\n## Tools\n\n${notes}`);
-});
-
-test('a catalog version upstream lacks a platform for is indexed on its platforms only', () => {
-  const entries = buildIndex({
-    tools: [maven],
-    catalogs: { maven: [catalogEntry(maven, '3.9.16', 1, { platforms: ['linux/amd64'] })] },
-    previousIndex: [],
-    layers: { 'maven-3.9.16-r1': { 'linux/amd64': layer('sha256:m-amd64') } },
-  });
-  assert.deepEqual(entries.map((e) => `${e.version} ${e.platform}`), ['3.9.16 linux/amd64']);
 });
