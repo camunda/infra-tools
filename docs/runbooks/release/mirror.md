@@ -6,7 +6,7 @@
 - The mirror holds another index under the tag, such as the earlier index of a retargeted draft, and refuses to replace it: its tags are immutable (Artifact Registry `immutable_tags`, ECR `image_tag_mutability`). The release replaces such a tag; turn immutable tags off in `camunda/infra-core`.
 - The mirror refuses the push (`HTTP 401`, `HTTP 403`) or kept failing past the retries (`HTTP 5xx`, `HTTP 429`): check the cloud's status page; the next run copies the index.
 
-A mirror outage delays the release: a release is published only once every mirror holds its index (ADR 0007, D65). Runners keep the previous release meanwhile.
+A mirror outage delays the release: a release is published only once every mirror holds its index (ADR 0007). Runners keep the previous release meanwhile.
 
 ## Procedure
 

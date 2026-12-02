@@ -46,7 +46,7 @@ test('a build target writes build metadata as - and carries the revision of its 
   });
 });
 
-test('a build target takes the plan\'s revision, above its line\'s once a platform was added (D62)', () => {
+test('a build target takes the plan\'s revision, above its line\'s once a platform was added', () => {
   const target = buildTarget(java, '21.0.12+8', { revision: 3 });
   assert.deepEqual([target.revision, target.tag], [3, 'java-21.0.12-8-r3']);
 });

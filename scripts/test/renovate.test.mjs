@@ -12,7 +12,7 @@ test('a tool versioning is its own, else its datasource default', async () => {
   const semver = await versioningFor({ datasource: 'node-version', versioning: 'semver' });
   assert.equal(semver.isStable('26.0.0-rc.1'), false);
   const nodeDefault = await versioningFor({ datasource: 'node-version' });
-  // Renovate's node versioning marks non-LTS majors unstable (why node uses semver, D35).
+  // Renovate's node versioning marks non-LTS majors unstable (why node uses semver).
   assert.equal(nodeDefault.isStable('25.0.0'), false);
 });
 

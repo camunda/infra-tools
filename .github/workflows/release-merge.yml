@@ -1,10 +1,9 @@
 ---
 name: Release merge
 
-# Daily release (spec §5.5, D25, D56): enables GitHub auto-merge on the open release PR of release-please as the Infra -
+# Daily release: enables GitHub auto-merge on the open release PR of release-please as the Infra -
 # Releases App, no bypass actor of the main ruleset: GitHub merges it once its required checks pass (the "Allow auto-merge"
-# repository setting must be on), and release.yml then creates and publishes the release. A failure alerts #infra-alerts
-# (D54, D63).
+# repository setting must be on), and release.yml then creates and publishes the release. A failure alerts #infra-alerts.
 on:
   schedule:
   - cron: '0 5 * * *' # every day at 05:00 UTC
@@ -37,7 +36,7 @@ jobs:
           secret/data/products/infra/ci/infra-releases RELEASES_APP_ID;
           secret/data/products/infra/ci/infra-releases RELEASES_APP_KEY;
 
-    # The infra-releases App (D56), no bypass actor: the merge waits on the ruleset's required checks.
+    # The infra-releases App, no bypass actor: the merge waits on the ruleset's required checks.
     - name: Generate a GitHub token
       id: app-token
       uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0

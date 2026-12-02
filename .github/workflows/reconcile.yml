@@ -1,13 +1,13 @@
 ---
 name: Reconcile
 
-# Reconciler (spec §5.3, ADR 0005): publishes every upstream version within the version lines of the tool definitions. Builds,
+# Reconciler (ADR 0005): publishes every upstream version within the version lines of the tool definitions. Builds,
 # tests and pushes the missing tool images with the job token, creates their tool releases, and records them in one commit per
-# run, pushed to main by the Infra - Misc App, bypass actor of the main ruleset (D49). Failures are tracked in failure issues
-# (ADR 0012, D63): a version that fails to build or test is a tool failure, in the issue of its tool and major, which alerts
+# run, pushed to main by the Infra - Misc App, bypass actor of the main ruleset. Failures are tracked in failure issues
+# (ADR 0012): a version that fails to build or test is a tool failure, in the issue of its tool and major, which alerts
 # #infra-alerts when it opens or reopens, and leaves the run green; any other failed step (plan, push, record, the completeness
-# check R17) is a run failure, in the issue of its step, which alerts #infra-alerts once the step has kept failing for a day
-# (D67), and fails the run, with guidance in its job summaries. Transient registry and GitHub API errors are retried inside the
+# check) is a run failure, in the issue of its step, which alerts #infra-alerts once the step has kept failing for a day,
+# and fails the run, with guidance in its job summaries. Transient registry and GitHub API errors are retried inside the
 # scripts, call by call: a step fails only when its error persists.
 on:
   schedule:
@@ -51,7 +51,7 @@ jobs:
       with:
         persist-credentials: false
 
-    # A rerun of an older run keeps its commit, so its tool definitions: it must not publish versions main dropped (spec §5.3).
+    # A rerun of an older run keeps its commit, so its tool definitions: it must not publish versions main dropped.
     - name: Check the run is not superseded
       id: guard
       run: scripts/superseded.sh
@@ -106,7 +106,7 @@ jobs:
       fail-fast: false
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.builds) }}
-    # Multi-platform build and tests, the other platform under QEMU: a long-running runner (spec §5.8).
+    # Multi-platform build and tests, the other platform under QEMU: a long-running runner.
     runs-on: gcp-core-4-longrunning
     timeout-minutes: 60
     steps:
@@ -366,7 +366,7 @@ jobs:
     # Once the run's builds are recorded, against the run's plan: writes the tool failure reports, a push report for each build
     # job that failed without one (a timeout), and the failure issue keys it checked, then fails when a version the run built is
     # neither published nor failed.
-    - name: Check that every version built is published or failed (R17)
+    - name: Check that every version built is published or failed
       id: check
       if: steps.guard.outputs.superseded == 'false' && needs.plan.result == 'success'
       env:

@@ -1,10 +1,10 @@
-// Release indexes in the registry (spec §5.5, D3): the per-platform manifests reference the tool image layers already pushed,
+// Release indexes in the registry: the per-platform manifests reference the tool image layers already pushed,
 // so no layer is uploaded twice.
 import { indexEntries, ociIndex } from './oci-index.mjs';
 import { manifestBytes, sha256 } from './oci.mjs';
 import { buildIndex, previousRelease } from './release.mjs';
 
-// Publishes the index of release `version` to registry, the Registry of the tool images (spec §5.5): the previous release's
+// Publishes the index of release `version` to registry, the Registry of the tool images: the previous release's
 // index + the catalog entries of tools − retired versions, pushed as <version>-tools. catalogs: the catalog entries of every
 // tool, by name. Throws, pushing nothing, when a catalog version lost its tag. Pushes nothing either when the tag already has
 // the index's digest (pushed: false): a rerun of the release. Returns the entries of the index, its digest, whether it was

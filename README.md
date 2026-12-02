@@ -4,7 +4,7 @@ Publishes the tools CI jobs need as OCI artifacts in registries next to the runn
 
 Work in progress: phase 1 is tracked in [#7](https://github.com/camunda/infra-tools/issues/7). The PoC implementation is on the [`poc`](https://github.com/camunda/infra-tools/tree/poc) branch.
 
-- [Spec](docs/spec.md)
+- [Tool definition](docs/tool-definition.md)
 - [Glossary](GLOSSARY.md)
 - [Architecture decisions](docs/adr/)
 

@@ -1,4 +1,4 @@
-// Tool release (spec §5.5): the GitHub release documenting one published tool image, tagged like it on the commit its layers
+// Tool release: the GitHub release documenting one published tool image, tagged like it on the commit its layers
 // were built from, never marked latest.
 import { archFolder, isPlainTool, PLATFORMS } from './tool-definition.mjs';
 import { folderVersion } from './versions.mjs';
@@ -65,7 +65,7 @@ export async function imageToolRelease({ tool, recorded, registry, repository })
   return toolRelease({ tool, recorded, layers, digest: await registry.digest(recorded.tag), image: registry.repository, repository, commit });
 }
 
-// The workflow steps: the infra-tools step, then for a tool-cache tool its setup-* step with the resolved version (D53).
+// The workflow steps: the infra-tools step, then for a tool-cache tool its setup-* step with the resolved version.
 function usage(tool, version) {
   if (isPlainTool(tool)) return ['- uses: camunda/infra-tools@<sha> # X.Y.Z', '  with:', `    tools: ${tool.name}@${version}`];
   const resolved = `\${{ fromJSON(steps.tools.outputs.versions).${tool.name} }}`;

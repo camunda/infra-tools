@@ -1,6 +1,6 @@
 # Onboarding decisions
 
-The aspects to settle, in the order to present them: how to decide each one and what has gone wrong before. Option meanings and validation rules are in `docs/spec.md` §5.2; defaults can be left out of `tool.json`.
+The aspects to settle, in the order to present them: how to decide each one and what has gone wrong before. Option meanings and validation rules are in `docs/tool-definition.md`; defaults can be left out of `tool.json`.
 
 01. **Kind** (plain tool or tool-cache tool): a tool-cache tool when consumers use an official `setup-*` action. Check what that action does beyond installing (`setup-gcloud` logs in with the credentials of `google-github-actions/auth`, `setup-java` picks a distribution): dropping the action would lose it. Otherwise a plain tool, `addToPath` set to the folder holding the binary.
 02. **Source**: prefer where upstream publishes (`github-releases`, `node-version`, `npm`, `pypi`, `docker`, ...). Anchor `extractVersion` so variant tags (`-slim`, `latest`) are dropped. Pitfall: among Docker registries only Docker Hub gives release dates, and not past 1000 tags (anonymous paging stops at page 10, as for `google/cloud-sdk`); `java-version` and `maven` give none.

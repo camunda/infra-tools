@@ -1,13 +1,13 @@
-// Build of one tool version (spec §5.2): the tool image tag and the arguments build/docker-bake.hcl reads.
+// Build of one tool version: the tool image tag and the arguments build/docker-bake.hcl reads.
 import { isRetired, lineFor, revisionOf } from './tool-definition.mjs';
 import { compareVersions, folderVersion, tagFor } from './versions.mjs';
 
 // Throws when the tool definition does not publish the version: in no line, ignored, retired, or neither pinned (versions,
 // revisions) nor at or above its line's from. Upstream stability and minAge are the plan's to check.
-// catalogEntry: the version's catalog entry, for dry runs only (spec §5.4): a published version the tool definition no longer
+// catalogEntry: the version's catalog entry, for dry runs only: a published version the tool definition no longer
 // publishes (fixed pin replaced, line stopped or removed, from raised) is still built, with its catalog line and revision,
 // unless the tool definition retires it: one it restores is built while the catalog still marks it retired (mergeCatalog).
-// revision: the plan's, which can be above the tool definition's once a platform was added (D62).
+// revision: the plan's, which can be above the tool definition's once a platform was added.
 export function buildTarget(tool, version, { catalogEntry, revision: planned } = {}) {
   const where = `tools/${tool.name}/tool.json`;
   const line = lineFor(tool, version);

@@ -1,6 +1,6 @@
-// Failure issues (ADR 0012, D63): the GitHub issue tracking one failure of the reconciler or of a release, which follows the
+// Failure issues (ADR 0012): the GitHub issue tracking one failure of the reconciler or of a release, which follows the
 // failure's state, with its procedure from docs/runbooks/ and a Slack line in #infra-alerts, its failure alert: when it opens,
-// or for a reconciler run failure once its step has kept failing for a day (D67).
+// or for a reconciler run failure once its step has kept failing for a day.
 import { createHash } from 'node:crypto';
 
 // Label of the failure issues of tool failures (one per tool and major) and of run failures (one per flow and step, and release).
@@ -30,7 +30,7 @@ function kindOf(key) {
 }
 const keyId = (key) => kindOf(key).id;
 
-// A reconciler run failure alerts only once its step has kept failing this long (D67): transient outages, which a run every 2
+// A reconciler run failure alerts only once its step has kept failing this long: transient outages, which a run every 2
 // hours outlives, open its issue but alert no one. Tool failures and release run failures alert when their issue opens.
 const ALERT_AFTER_HOURS = 24;
 const ALERT_AFTER = ALERT_AFTER_HOURS * 60 * 60 * 1000;

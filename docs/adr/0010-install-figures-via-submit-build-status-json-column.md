@@ -10,6 +10,6 @@ The action appends one JSON line per selected tool to `$RUNNER_TEMP/ci-analytics
 
 ## Consequences
 
-- Fields inside `tool_installs` change with infra-tools releases and need no schema change; the contract lives in this repository (spec §5.6), not in BigQuery. Queries read it with `JSON_QUERY_ARRAY` and `JSON_VALUE`.
+- Fields inside `tool_installs` change with infra-tools releases and need no schema change; the contract lives in this repository, not in BigQuery. Queries read it with `JSON_QUERY_ARRAY` and `JSON_VALUE`.
 - Figures exist only for jobs that run `submit-build-status`; jobs whose runner is OOM-killed or lost have none, like their CPU and memory figures.
-- This supersedes D14 (satellite actions of `infra-global-github-actions` unchanged).
+- This supersedes the PoC choice to leave the satellite actions of `infra-global-github-actions` unchanged.

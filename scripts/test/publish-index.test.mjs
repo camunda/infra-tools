@@ -43,7 +43,7 @@ const javaEntry = (platform) => ({
   mediaType: 'application/vnd.oci.image.layer.v1.tar+gzip',
 });
 
-// The release index (spec §5.5): previous release's index + catalog − retired versions.
+// The release index: previous release's index + catalog − retired versions.
 const javaTool = parseToolDefinition('java', {
   source: { datasource: 'java-version' },
   publish: { lines: { 21: { from: '21.0.12', retired: ['21.0.12+8'] } } },

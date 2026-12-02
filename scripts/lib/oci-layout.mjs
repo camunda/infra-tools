@@ -9,7 +9,7 @@ const BUILD_COMMIT = 'org.opencontainers.image.revision';
 // The layout's index.json holds one image index, with one manifest per platform; or, built for one platform, its image manifest,
 // annotated with the build commit (Bake rejects index annotations on one platform), which gets an image index here. Manifests
 // are pushed as they are stored: re-serializing them would change their digests. reuse: the tag of a published tool image whose
-// other platforms the image index also lists, as they are (D62): their layers keep their digests, and only the layout's
+// other platforms the image index also lists, as they are: their layers keep their digests, and only the layout's
 // platforms are built and pushed.
 export async function pushOciLayout(registry, dir, tag, { reuse } = {}) {
   if (await registry.exists(tag)) {

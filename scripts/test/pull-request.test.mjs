@@ -219,7 +219,7 @@ test('the release notes preview shows what the next release adds, replaces and r
   assert.deepEqual(fetched, ['maven-3.9.16-r1']);
 });
 
-test('a manual revision the PR sets must be above the highest published one, which the reconciler can have raised (D62)', async () => {
+test('a manual revision the PR sets must be above the highest published one, which the reconciler can have raised', async () => {
   // r2 added linux/arm64 to r1 without a revision in tool.json.
   const base = maven({ 3.9: { versions: ['3.9.16'] } });
   const run = (revisions, baseTools = { maven: base }) => check({
@@ -240,7 +240,7 @@ test('a manual revision the PR sets must be above the highest published one, whi
   assert.deepEqual((await run({ '3.9.16': 2 }, { maven: maven({ 3.9: { versions: ['3.9.16'], revisions: { '3.9.16': 2 } } }) })).errors, []);
 });
 
-test('a platform upstream adds is built alone in dry run, and the next release replaces the version with it (D62)', async () => {
+test('a platform upstream adds is built alone in dry run, and the next release replaces the version with it', async () => {
   const tool = parseToolDefinition('java', {
     source: { datasource: 'java-version', packageName: 'java-jdk?architecture={arch}' },
     publish: { lines: { 21: { from: '21.0.13' } } },

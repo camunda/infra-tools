@@ -3,10 +3,10 @@
 // Builds the tool image of one tool version into build/out/<tag> (an OCI layout) and runs its test.sh against it on each
 // platform of --platforms, every platform by default (build/docker-bake.hcl). --revision: the plan's, the tool definition's by
 // default. With --push, pushes that tested layout as <tag>, never over an existing tag; with --reuse, its image index also
-// lists the other platforms of that published tool image, as they are (D62). Without --push (dry run), a published version the
+// lists the other platforms of that published tool image, as they are. Without --push (dry run), a published version the
 // tool definition no longer publishes is built too, from its catalog entry (lib/build.mjs).
-// With --failure, a build or test that fails is a tool failure, handed over to its failure issue instead of failing (spec §5.3,
-// step 5, ADR 0012): its tool, version, tag, failing step (build or test) and log excerpt are written to that file as JSON, and
+// With --failure, a build or test that fails is a tool failure, handed over to its failure issue instead of failing (ADR 0012):
+// its tool, version, tag, failing step (build or test) and log excerpt are written to that file as JSON, and
 // to the job summary ($GITHUB_STEP_SUMMARY), and it exits successfully. A failed push still fails: it is a run failure.
 import { execFileSync, spawn } from 'node:child_process';
 import { appendFile, mkdir, rm, writeFile } from 'node:fs/promises';

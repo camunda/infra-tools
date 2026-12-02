@@ -71,7 +71,7 @@ jobs:
     - name: Run tests
       run: npm test --prefix scripts
 
-  # Pull request checks (spec §5.4): plan the tools the PR changes, warn about revisions, comment the release notes preview.
+  # Pull request checks: plan the tools the PR changes, warn about revisions, comment the release notes preview.
   # Read only: nothing is pushed or published.
   pr-plan:
     name: Plan pull request
@@ -150,7 +150,7 @@ jobs:
     - name: Set up Docker Buildx
       uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
-    # The platforms the reconciler builds (those upstream has, or those a new revision adds, D62), with the tool test on each;
+    # The platforms the reconciler builds (those upstream has, or those a new revision adds), with the tool test on each;
     # no --push.
     - name: Build and test the tool image
       env:
@@ -169,7 +169,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Every Ubuntu release our runners use (D58), on x64 and arm64.
+        # Every Ubuntu release our runners use, on x64 and arm64.
         runner: [ubuntu-24.04, ubuntu-24.04-arm, ubuntu-26.04, ubuntu-26.04-arm]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 10
