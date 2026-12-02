@@ -829,7 +829,7 @@ test('mode: validate passes the selectors of every workflow and local action, an
     `runs:
   using: composite
   steps:
-  - uses: camunda/infra-tools@0123456789abcdef # 1.0.0
+  - uses: camunda/infra-global-github-actions/infra-tools@0123456789abcdef # infra-tools-1.0.0
     with:
       tools: maven
 `,
