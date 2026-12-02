@@ -2,14 +2,13 @@
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { planTool } from './plan.mjs';
-import { readCatalog, readToolDefinition, readToolNames, ROOT } from './repository.mjs';
+import { readRecord, readToolDefinition, readToolNames, ROOT } from './repository.mjs';
 
-// Options of a reconciler script: --image <registry>/<repository>, the script's own required options (e.g. { repository:
-// '<owner>/<name>' }, name to value in its usage), --out <dir> (default build/out/reconcile), its own flags (e.g. ['check'],
-// false unless given) and its own optional options (e.g. { failures: '<dir>' }). Throws its usage when a required one is
-// missing.
+// Options of a reconciler script: its own required options (e.g. { repository: '<owner>/<name>' }, name to value in its
+// usage), --out <dir> (default build/out/reconcile), its own flags (e.g. ['check'], false unless given) and its own optional
+// options (e.g. { failures: '<dir>' }). Throws its usage when a required one is missing.
 export function reconcilerOptions(script, required = {}, flags = [], optional = {}) {
-  const names = ['image', ...Object.keys(required)];
+  const names = Object.keys(required);
   const { values } = parseArgs({
     options: {
       ...Object.fromEntries([...names, ...Object.keys(optional)].map((name) => [name, { type: 'string' }])),
@@ -19,7 +18,6 @@ export function reconcilerOptions(script, required = {}, flags = [], optional = 
   });
   if (names.some((name) => !values[name])) {
     const usage = [
-      '--image <registry>/<repository>',
       ...Object.entries(required).map(([name, value]) => `--${name} ${value}`),
       ...flags.map((name) => `[--${name}]`),
       ...Object.entries(optional).map(([name, value]) => `[--${name} ${value}]`),
@@ -30,17 +28,15 @@ export function reconcilerOptions(script, required = {}, flags = [], optional = 
   return values;
 }
 
-// Every tool definition, and its catalog entries and its plan by tool name against upstream and the published tags in registry
-// (Registry), which it returns too (a Set).
-export async function planEveryTool(registry) {
+// Every tool definition, and its record items and its plan by tool name, against upstream and the records of the repository:
+// no registry read (PLAN.md D3).
+export async function planEveryTool() {
   const tools = await Promise.all((await readToolNames()).map(readToolDefinition));
-  const tags = new Set(await registry.tags());
-  const options = { tags, platformsOf: (tag) => registry.toolImagePlatforms(tag), now: Date.now() };
-  const catalogs = {};
+  const records = {};
   const plans = {};
   for (const tool of tools) {
-    catalogs[tool.name] = await readCatalog(tool.name);
-    plans[tool.name] = await planTool(tool, options);
+    records[tool.name] = await readRecord(tool.name);
+    plans[tool.name] = await planTool(tool, { record: records[tool.name], now: Date.now() });
   }
-  return { tools, catalogs, plans, tags };
+  return { tools, records, plans };
 }

@@ -22,23 +22,20 @@ export function buildFailureSummary({ tool, version, step, excerpt }) {
   return [
     `## ${tool} ${version}: the \`${step}\` step failed`,
     '',
-    `Nothing was pushed. The **Failure issues** job of this run tracks it in the failure issue of ${tool} ${majorOf(version)} (\`${TOOL_FAILURE_LABEL}\` label), and every run builds it again until it builds or is ignored. The end of the \`${step}\` step log:`,
+    `Nothing was pushed. The **Failure issues** job of this run tracks it in the failure issue of ${tool} ${majorOf(version)} (\`${TOOL_FAILURE_LABEL}\` label), and every run builds it again until it builds or is removed. The end of the \`${step}\` step log:`,
     '',
     codeBlock(excerpt),
     '',
   ].join('\n');
 }
 
-// The tool images this run built (builds: the plan's builds.json, [{ tool, version, tag }]) that are still planned once its
-// builds are recorded (planTool's result per tool, plans), each with its failure in this run (failures: build.mjs --failure's
-// { tool, version, tag, step, excerpt }), or none: a gap. Matched by tag: a version or revision planned since the run's
-// plan (its minAge passed, new upstream, or a platform added upstream to a version it published) is the next run's; a failure
-// whose tool image is no longer planned (published) is no failure.
-function builtVersions({ plans, builds, failures }) {
-  const tags = new Set(builds.map((b) => b.tag));
-  return Object.values(plans).flatMap((plan) =>
-    plan.versions.filter((v) => v.decision === 'publish' && tags.has(v.tag)).map((v) => ({ tool: plan.tool, ...v, failure: failures.find((f) => f.tag === v.tag) })),
-  );
+// The tool images this run built (builds: the plan's builds.json, [{ tool, version, revision, tag, line, platforms, reason }],
+// platforms comma-separated) that its records do not hold at their revision or above (records: the record items of every tool
+// once the run's builds are recorded), each with its failure in this run (failures: build.mjs --failure's { tool, version, tag,
+// step, excerpt }), or none: a gap. A failure whose tool image is recorded since, by a rerun of its build job, is no failure.
+function builtVersions({ builds, records, failures }) {
+  const recorded = (b) => (records[b.tool] ?? []).some((item) => item.version === b.version && item.revision >= b.revision);
+  return builds.filter((b) => !recorded(b)).map((b) => ({ ...b, platforms: b.platforms.split(','), failure: failures.find((f) => f.tag === b.tag) }));
 }
 
 // The tool failure report of one tool and major: each failing version (built, as builtVersions gives them), its step and log
@@ -51,35 +48,37 @@ function toolFailureReport(failed) {
     context: [
       `The reconciler could not build or test ${tool} ${list}: ${failed.length > 1 ? 'they are' : 'it is'} not published, and every reconciler run builds ${failed.length > 1 ? 'them' : 'it'} again.`,
       `Reproduce one with \`node scripts/build.mjs ${tool} ${failed[0].version}\`.`,
-      `Fix the build in a pull request that refers to this issue, or ignore the versions in \`tools/${tool}/tool.json\`: see the procedure below.`,
+      `Fix the build in a pull request that refers to this issue, or list the versions in \`removed\` of \`tools/${tool}/tool.json\`: see the procedure below.`,
     ].join(' '),
     state: failed.map((v) => `- ${tool} ${v.version}: the \`${v.failure.step}\` step failed; line \`${v.line}\`, tag \`${v.tag}\`, ${v.platforms.join(', ')}`).join('\n'),
     errors: Object.fromEntries(failed.map((v) => [`${v.version} (${v.failure.step})`, v.failure.excerpt])),
   };
 }
 
-// The failures of a run once its builds are recorded (plans, builds and failures as builtVersions takes them; reported: the
-// subjects of the push failure reports its build jobs wrote, their tool image tags):
+// The failures of a run once its builds are recorded, from its plan, its records and its failures, never the registry (tools:
+// the name of every tool; builds, records and failures as builtVersions takes them; reported: the subjects of the push failure
+// reports its build jobs wrote, their tool image tags):
 // - reports: one tool failure report per tool and major, and a push report without a log for each gap whose build job failed
 //   without reporting (a timeout, a cancelled job);
-// - resolve: the failure issue keys this run checked (tool/<tool>, or tool/<tool>/<major> for a tool with a gap), whose open
-//   issue closes when no report has their key: every version of the key it built failed or is published. A gap's major is left
-//   as it is: its version was neither published nor failed;
-// - gaps: the versions this run built that are neither published nor failed, which fail the completeness check;
+// - resolve: the failure issue keys this run checked (tool/<tool>, or for a tool with a gap tool/<tool>/<major> of each other
+//   major it built or recorded), whose open issue closes when no report has their key: every version of the key it built
+//   failed or is recorded. A gap's major is left as it is: its version was neither published nor failed;
+// - gaps: the versions this run built that are neither recorded nor failed, which fail the completeness check;
 // - stale: the reported push subjects that are no gap, reports an earlier attempt of the run left before a rerun of its build
 //   job published the version: they must not reach the failure issues.
-export function reconcileFailures({ plans, builds, failures, reported }) {
-  const versions = builtVersions({ plans, builds, failures });
+export function reconcileFailures({ tools, builds, records, failures, reported }) {
+  const versions = builtVersions({ builds, records, failures });
   const failed = Map.groupBy(
     versions.filter((v) => v.failure),
     (v) => `${v.tool}/${majorOf(v.version)}`,
   );
   const unfailed = versions.filter((v) => !v.failure);
   const silent = unfailed.filter((v) => !reported.includes(v.tag)).map((v) => runFailureReport({ step: 'push', subject: v.tag }));
-  const resolve = Object.values(plans).flatMap((plan) => {
-    const gaps = new Set(unfailed.filter((v) => v.tool === plan.tool).map((v) => majorOf(v.version)));
-    if (!gaps.size) return [`tool/${plan.tool}`];
-    return [...new Set(plan.versions.map((v) => majorOf(v.version)))].filter((m) => !gaps.has(m)).map((m) => `tool/${plan.tool}/${m}`);
+  const resolve = tools.flatMap((tool) => {
+    const gaps = new Set(unfailed.filter((v) => v.tool === tool).map((v) => majorOf(v.version)));
+    if (!gaps.size) return [`tool/${tool}`];
+    const majors = [...builds.filter((b) => b.tool === tool), ...(records[tool] ?? [])].map((v) => majorOf(v.version));
+    return [...new Set(majors)].filter((m) => !gaps.has(m)).map((m) => `tool/${tool}/${m}`);
   });
   const stale = reported.filter((tag) => !unfailed.some((v) => v.tag === tag));
   return { reports: [...[...failed.values()].map(toolFailureReport), ...silent], resolve, gaps: unfailed.map((v) => `${v.tool} ${v.version} (${v.reason})`), stale };
@@ -88,7 +87,7 @@ export function reconcileFailures({ plans, builds, failures, reported }) {
 // The context and observed state of each reconciler step's run failure; its runbook is docs/runbooks/reconcile/<step>.md.
 const RUN_STEPS = {
   plan: {
-    context: 'The reconciler could not plan the tool versions to publish, from upstream, the published tags of `ghcr.io/camunda/infra-tools` and the tool definitions.',
+    context: 'The reconciler could not plan the tool versions to publish, from upstream, the records (`published/<tool>.json`) and the tool definitions.',
     state: 'Nothing was built or published by this run; every run plans again.',
   },
   push: {
@@ -96,11 +95,15 @@ const RUN_STEPS = {
     state: 'The tool images below are not published; every run plans them again.',
   },
   record: {
-    context: 'The reconciler could not record the tool versions it published: the catalog (`published/<tool>.json`), the tool releases or the record commit to `main`.',
-    state: 'Tool images pushed by this run are not in the catalog yet; the next run records every published tool image the catalog lacks.',
+    context: 'The reconciler could not write the records (`published/<tool>.json`) of the tool images it pushed in the Record job, or create their tool releases in the Tool releases job.',
+    state: 'Tool images pushed by this run without a record commit are not published: the next run builds them again and pushes them over their unrecorded tags. Committed ones without their tool release get it from a rerun of the Tool releases job.',
+  },
+  commit: {
+    context: 'The reconciler could not check, commit or push to `main` the records its Record job wrote (Commit job: git and jq only, with the records App).',
+    state: 'Tool images pushed by this run are not recorded, so not published: the next run builds them again and pushes them over their unrecorded tags.',
   },
   completeness: {
-    context: 'The completeness check found versions this run built neither published nor failed with their failure issue, or could not plan to check.',
+    context: 'The completeness check found versions this run built neither recorded nor failed with their failure issue, or could not check.',
     state: 'The versions the error lists are not published; every run plans them again.',
   },
 };
