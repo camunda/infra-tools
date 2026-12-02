@@ -14,6 +14,7 @@ test('a tool definition keeps its three blocks and fills the defaults', () => {
     publish: { minAge: '1 day', lines: { 3.9: { from: '3.9.16' } } },
     install: { cacheFolder: 'maven', archFolders: { amd64: 'x64', arm64: 'arm64' }, addToPath: 'bin' },
     test: { packages: [] },
+    removed: { versions: [], reason: null },
   });
 });
 
@@ -75,38 +76,48 @@ test('version lines are validated', () => {
   const java = (lines) => parseToolDefinition('java', { source: { datasource: 'java-version' }, publish: { lines } });
   const bad = (lines, message) => assert.throws(() => java(lines), { message: `tools/java/tool.json: ${message}` });
   bad({ '21.x': { from: '21.0.1' } }, 'publish.lines.21.x: a line is a major ("21"), a minor ("1.25") or "*"');
-  bad({ 21: {} }, 'publish.lines.21: empty line; delete it, or set from, versions, revisions or retired');
-  bad({ 21: { reason: 'stopped' } }, 'publish.lines.21: empty line; delete it, or set from, versions, revisions or retired');
-  bad({ 21: { ignoredVersions: ['21.0.1'], reason: 'stopped' } }, 'publish.lines.21: empty line; delete it, or set from, versions, revisions or retired');
+  bad({ 21: {} }, 'publish.lines.21: empty line; delete it, or set from, versions or revisions');
+  bad({ 21: { reason: 'stopped' } }, 'publish.lines.21: empty line; delete it, or set from, versions or revisions');
   bad({ 21: { from: '21.0.12', start: '21.0.1' } }, 'publish.lines.21: unknown option start');
+  // Replaced by the tool's removed list (D5).
+  bad({ 21: { from: '21.0.12', ignoredVersions: ['21.0.13+5'], reason: 'fails' } }, 'publish.lines.21: unknown option ignoredVersions');
+  bad({ 21: { from: '21.0.12', retired: ['21.0.12+8'] } }, 'publish.lines.21: unknown option retired');
+  bad({ 17: { retired: 'all' } }, 'publish.lines.17: unknown option retired');
   bad({ 21: { from: '22.0.0' } }, 'publish.lines.21: from 22.0.0 is not in line 21');
   bad({ 21: { versions: ['22.0.1'] } }, 'publish.lines.21: versions 22.0.1 is not in line 21');
-  bad({ 21: { from: '21.0.12', ignoredVersions: ['210.0.1'], reason: 'fails' } }, 'publish.lines.21: ignoredVersions 210.0.1 is not in line 21');
-  bad({ 21: { from: '21.0.12', ignoredVersions: ['21.0.13+5'] } }, 'publish.lines.21: ignoredVersions needs the reason of the line, why they are never published (ADR 0012)');
   bad({ 21: { revisions: { '25.0.1': 2 } } }, 'publish.lines.21: revisions 25.0.1 is not in line 21');
-  bad({ 21: { retired: ['17.0.1'] } }, 'publish.lines.21: retired 17.0.1 is not in line 21');
   bad({ 21: { from: '21.0.12', versions: ['21.0.12+8'] } }, 'publish.lines.21: versions 21.0.12+8 is at or above from 21.0.12; from already publishes it');
   bad({ 21: { versions: '21.0.1' } }, 'publish.lines.21: versions is a list of versions');
   bad({ 1.1: { from: 1.10 } }, 'publish.lines.1.1: from is a version string');
   bad({ 21: { from: '21.0.12', minAge: 6 } }, 'publish.lines.21: minAge is a duration string (e.g. "1 day")');
   bad({ 21: { from: '21.0.12', reason: ['a', 'b'] } }, 'publish.lines.21: reason is a string');
   bad({ 21: { revisions: { '21.0.1': 0 } } }, 'publish.lines.21: revisions maps a version to a revision number from 1');
-  bad({ 21: { retired: 'some' } }, 'publish.lines.21: retired is a list of versions or "all"');
-  bad({ 21: { retired: 'all', from: '21.0.12' } }, 'publish.lines.21: "retired": "all" excludes from');
   bad({ 21: { from: '21.0.12', minAge: 'soon' } }, 'publish.lines.21: minAge: invalid duration soon (e.g. "1 day", "6 hours")');
-  bad({ '*': { retired: 'all' } }, 'publish.lines.*: "retired": "all" is not allowed on "*"; give its versions a line first');
   bad({ '*': { minAge: '1 day' } }, 'publish.lines.*: "*" needs from');
   bad({ '*': { from: '27.0.0', versions: ['27.0.1'] } }, 'publish.lines.*: "*" cannot have versions; pin them in their own line');
-  bad({ '*': { from: '27.0.0', retired: ['26.0.1'] } }, 'publish.lines.*: retired 26.0.1 is not in line *');
   bad({ 26: { from: '26.0.0' }, 26.11: { from: '26.11.1' } }, 'publish.lines.26 and publish.lines.26.11 overlap; keep the major or its minors');
   bad({ 28: { from: '28.0.0' }, '*': { from: '27.0.0' } }, 'publish.lines.28 is at or above publish.lines.* (from 27.0.0); move "*".from past 28');
   bad({ 27: { from: '27.0.1' }, '*': { from: '27.0.0' } }, 'publish.lines.27 is at or above publish.lines.* (from 27.0.0); move "*".from past 27');
 
   const ok = java({
-    17: { retired: 'all', reason: 'end of life' },
-    21: { from: '21.0.12', versions: ['21.0.11+9'], ignoredVersions: ['21.0.12+8.0.LTS'], revisions: { '21.0.12+101.0.LTS': 2 }, minAge: '6 hours', reason: '21.0.12+8.0.LTS: no arm64 build' },
-    25: { reason: 'stopped', retired: ['25.0.1+8'] },
-    '*': { from: '27.0.0', ignoredVersions: ['27.0.1+3'], reason: '27.0.1+3: withdrawn upstream' },
+    21: { from: '21.0.12', versions: ['21.0.11+9'], revisions: { '21.0.12+101.0.LTS': 2 }, minAge: '6 hours', reason: 'camunda/camunda uses 21' },
+    25: { reason: 'stopped', versions: ['25.0.1+8'] },
+    '*': { from: '27.0.0' },
   });
-  assert.equal(ok.publish.lines['17'].reason, 'end of life');
+  assert.equal(ok.publish.lines['21'].reason, 'camunda/camunda uses 21');
+});
+
+test('removed lists the versions never built, in a line or not, with the reason', () => {
+  const java = (removed) => parseToolDefinition('java', { source: { datasource: 'java-version' }, publish: { lines: { 21: { from: '21.0.12' } } }, removed });
+  const bad = (removed, message) => assert.throws(() => java(removed), { message: `tools/java/tool.json: ${message}` });
+  assert.deepEqual(java({ versions: ['21.0.13+5', '17.0.18+8'], reason: '21.0.13+5: withdrawn upstream; 17: end of life' }).removed, {
+    versions: ['21.0.13+5', '17.0.18+8'],
+    reason: '21.0.13+5: withdrawn upstream; 17: end of life',
+  });
+  assert.deepEqual(java(undefined).removed, { versions: [], reason: null });
+  bad({ versions: ['21.0.13+5'] }, 'removed.versions needs removed.reason, why they are never published (ADR 0012)');
+  bad({ versions: '21.0.13+5', reason: 'withdrawn' }, 'removed.versions is a list of distinct versions');
+  bad({ versions: ['21.0.13+5', '21.0.13+5'], reason: 'withdrawn' }, 'removed.versions is a list of distinct versions');
+  bad({ versions: [], reason: ['withdrawn'] }, 'removed.reason is a string');
+  bad({ versions: [], reason: 'x', since: '1.2.0' }, 'unknown option removed.since');
 });
