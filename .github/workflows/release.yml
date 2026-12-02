@@ -395,7 +395,7 @@ jobs:
       with:
         tools: jq
         tool-cache: node
-        index: ${{ needs.prepare.outputs.release }}-tools
+        index: ${{ env.IMAGE }}:${{ needs.prepare.outputs.release }}-tools
 
     - name: Check jq and node
       env:
