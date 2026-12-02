@@ -11,7 +11,7 @@ import { indexOf, kmsSigner, localSigner, parseStatement, parseToolsJson, toolsJ
 import { sha256 } from '../lib/oci.mjs';
 import { kmsSigners, signRelease } from '../lib/sign.mjs';
 import { FakeGitHub, READ_TOKEN } from './fake-github.mjs';
-import { keyPair, keyringFiles, record, signedAssets, tempRepo, toolDefinition, versionItem } from './release-fixtures.mjs';
+import { keyPair, keyringFiles, record, releaseManifest, signedAssets, tempRepo, toolDefinition, versionItem } from './release-fixtures.mjs';
 
 const execFile = promisify(execFileCallback);
 const SIGN = new URL('../sign.mjs', import.meta.url).pathname;
@@ -36,9 +36,9 @@ async function setup() {
   return repo;
 }
 
-// Runs sign.mjs with the job's token (contents: read: it lists no draft), the private keys given; returns its outputs, or its
-// error.
-async function sign(repo, { release, target, expect, keys }) {
+// Runs sign.mjs with the job's token (contents: read: it lists no draft), the private keys given, from branch (main, the branch of
+// the temporary repository, by default); returns its outputs, or its error.
+async function sign(repo, { release, target, expect, keys, branch = 'main' }) {
   const out = await mkdtemp(join(dir, 'out-'));
   const keyFiles = await Promise.all(
     keys.map(async (k, i) => {
@@ -47,7 +47,7 @@ async function sign(repo, { release, target, expect, keys }) {
       return path;
     }),
   );
-  const args = [SIGN, '--repository', REPOSITORY, '--release', release, '--target', target, '--out', join(out, 'signed'), '--root', repo.dir, ...(expect ? ['--expect', expect] : []), ...keyFiles.flatMap((f) => ['--private-key', f])];
+  const args = [SIGN, '--repository', REPOSITORY, '--release', release, '--target', target, '--branch', branch, '--out', join(out, 'signed'), '--root', repo.dir, ...(expect ? ['--expect', expect] : []), ...keyFiles.flatMap((f) => ['--private-key', f])];
   const env = { PATH: process.env.PATH, GITHUB_TOKEN: READ_TOKEN, GITHUB_API_URL: github.url };
   try {
     const { stdout } = await execFile(process.execPath, args, { env });
@@ -64,6 +64,7 @@ test('the first signed release is built from every record and signed: its statem
     'tools/jq/tool.json': toolDefinition(),
     'published/jq.json': record(versionItem('jq', '1.8.1')),
     ...keyringFiles(key),
+    ...releaseManifest('2.0.0'),
   });
   const { tools, envelope, stdout } = await sign(repo, { release: '2.0.0', target, keys: [key] });
   const parsed = parseToolsJson(tools);
@@ -89,6 +90,7 @@ test('a release is signed on the previous release verified with the keyring at t
     'tools/node/tool.json': toolDefinition(['26.13.1']),
     'published/node.json': record(versionItem('node', '26.13.1'), versionItem('node', '26.14.0')),
     ...keyringFiles(next),
+    ...releaseManifest('2.1.0'),
   });
   const expected = toolsJson('2.1.0', { node: [versionItem('node', '26.14.0')] });
 
@@ -119,7 +121,7 @@ test('a previous release whose assets do not verify, or a key outside the keyrin
   const [key, stranger] = [keyPair(), keyPair()];
   await repo.commit({ 'tools/jq/tool.json': toolDefinition(), 'published/jq.json': record(versionItem('jq', '1.8.1')), ...keyringFiles(key) });
   repo.tag('2.0.0');
-  const target = await repo.commit({ 'published/jq.json': record(versionItem('jq', '1.8.1'), versionItem('jq', '1.8.2')) });
+  const target = await repo.commit({ 'published/jq.json': record(versionItem('jq', '1.8.1'), versionItem('jq', '1.8.2')), ...releaseManifest('2.1.0') });
   const previous = github.addRelease({ tag_name: '2.0.0' });
   // Rolled back: release 1.9.0's assets attached to 2.0.0.
   const old = await signedAssets(toolsJson('1.9.0', { jq: [versionItem('jq', '1.8.1')] }), [key]);
@@ -128,14 +130,29 @@ test('a previous release whose assets do not verify, or a key outside the keyrin
   assert.match((await sign(repo, { release: '2.1.0', target, keys: [key] })).error, /release 2\.0\.0: index\.envelope\.json is signed for release 1\.9\.0/);
 
   const repo2 = await setup();
-  const target2 = await repo2.commit({ 'tools/jq/tool.json': toolDefinition(), 'published/jq.json': record(versionItem('jq', '1.8.1')), ...keyringFiles(key) });
+  const target2 = await repo2.commit({ 'tools/jq/tool.json': toolDefinition(), 'published/jq.json': record(versionItem('jq', '1.8.1')), ...keyringFiles(key), ...releaseManifest('2.0.0') });
   assert.match((await sign(repo2, { release: '2.0.0', target: target2, keys: [stranger] })).error, /no signature verifies with the action's keyring at [0-9a-f]{40} \(action\/keys\)/);
+});
+
+// The prepare job's outputs name the release and its target: the sign job trusts neither.
+test('a target outside the branch, one whose manifest names another release, or a number already published signs nothing', async () => {
+  const repo = await setup();
+  const key = keyPair();
+  const earlier = await repo.commit({ 'tools/jq/tool.json': toolDefinition(), 'published/jq.json': record(versionItem('jq', '1.8.1')), ...keyringFiles(key), ...releaseManifest('2.0.0') });
+  repo.tag('2.0.0');
+  const target = await repo.commit({ 'published/jq.json': record(versionItem('jq', '1.8.1'), versionItem('jq', '1.8.2')), ...releaseManifest('2.1.0') });
+  const outside = await sign(repo, { release: '2.1.0', target, keys: [key], branch: earlier });
+  assert.match(outside.error, /release 2\.1\.0 at [0-9a-f]{40}: not in the history of [0-9a-f]{40}: a release is built from reviewed commits only/);
+  assert.equal(outside.written, false);
+  assert.match((await sign(repo, { release: '2.2.0', target, keys: [key] })).error, /\.github\/config\/\.release-please-manifest\.json names 2\.1\.0, not 2\.2\.0/);
+  github.addRelease({ tag_name: '2.1.0' });
+  assert.match((await sign(repo, { release: '2.1.0', target, keys: [key] })).error, /not above 2\.1\.0, the highest published release: a release number is never reused/);
 });
 
 test('Cloud KMS signers take their public key from the keyring when its keyId is given, else from KMS; a mismatched pair signs nothing', async () => {
   const repo = await setup();
   const [key, other] = [keyPair(), keyPair()];
-  const target = await repo.commit({ 'tools/jq/tool.json': toolDefinition(), 'published/jq.json': record(versionItem('jq', '1.8.1')), ...keyringFiles(key) });
+  const target = await repo.commit({ 'tools/jq/tool.json': toolDefinition(), 'published/jq.json': record(versionItem('jq', '1.8.1')), ...keyringFiles(key), ...releaseManifest('2.0.0') });
   const version = 'projects/p/locations/europe-west1/keyRings/infra-tools/cryptoKeys/infra-tools-index/cryptoKeyVersions/1';
   const requests = [];
   // KMS signing with key, whatever public key it is paired with.
@@ -160,9 +177,9 @@ test('Cloud KMS signers take their public key from the keyring when its keyId is
   const gh = { releases: async () => [], asset: async () => null };
   // The real KMS signs the digest it is sent: here, a valid signature over other bytes, as from a key version paired wrongly.
   const signers = [{ signer: kmsSigner({ keyVersion: version, publicKeyPem: key.publicKeyPem, accessToken: 'kms-token', fetch }), publicKeyPem: key.publicKeyPem }];
-  await assert.rejects(signRelease({ github: gh, git, version: '2.0.0', target, signers }), /the signature of key [0-9a-f]{64} does not verify with its public key/);
+  await assert.rejects(signRelease({ github: gh, git, version: '2.0.0', target, branch: 'main', signers }), /the signature of key [0-9a-f]{64} does not verify with its public key/);
   const good = [{ signer: localSigner(key.privateKey, key.publicKeyPem), publicKeyPem: key.publicKeyPem }];
-  const { envelope } = await signRelease({ github: gh, git, version: '2.0.0', target, signers: good, issued: new Date('2026-12-02T05:00:00Z') });
+  const { envelope } = await signRelease({ github: gh, git, version: '2.0.0', target, branch: 'main', signers: good, issued: new Date('2026-12-02T05:00:00Z') });
   assert.equal(parseStatement(Buffer.from(envelope.statement, 'base64')).issued, '2026-12-02T05:00:00.000Z');
 });
 

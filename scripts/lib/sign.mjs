@@ -3,7 +3,7 @@
 import { createPrivateKey, createPublicKey } from 'node:crypto';
 import { indexOf, keyIdOf, kmsSigner, localSigner, signStatement, statementBytes, toolsJsonBytes, verifyEnvelope } from './contract.mjs';
 import { sha256 } from './oci.mjs';
-import { buildReleaseTools, keyringAt } from './release.mjs';
+import { buildReleaseTools, checkReleaseTarget, keyringAt } from './release.mjs';
 
 // The algorithm of the signing keys: the action verifies with openssl dgst -sha256 (D14).
 const KMS_ALGORITHM = 'EC_SIGN_P256_SHA256';
@@ -44,15 +44,20 @@ export function localSigners(privateKeyPems) {
   });
 }
 
-// Signs release version at commit target: rebuilds its tools.json and index (lib/release.mjs buildReleaseTools, D7), then, only
-// when the index is expect (the digest pushed, when given), signs the statement naming them with every signer
-// ([{ signer, publicKeyPem }]). Each signature must verify with its own public key (a key version paired with another key's
-// signs uselessly), and one at least with the keyring at target, the action's that the release ships. Returns tools.json's bytes,
-// the envelope, the index digest, the previous release (null for the first) and the keyIds of the keyring that verify it.
-export async function signRelease({ github, git, version, target, expect, signers, issued = new Date() }) {
+// Signs release version at commit target: checks on its own that target may release it from branch (origin/<the run's branch>,
+// lib/release.mjs checkReleaseTarget), whatever the prepare job found; rebuilds its tools.json and index (lib/release.mjs
+// buildReleaseTools, D7), then, only when the index is expect (the digest pushed, when given), signs the statement naming them
+// with every signer ([{ signer, publicKeyPem }]). Each signature must verify with its own public key (a key version paired with
+// another key's signs uselessly), and one at least with the keyring at target, the action's that the release ships. Returns
+// tools.json's bytes, the envelope, the index digest, the previous release (null for the first) and the keyIds of the keyring
+// that verify it.
+export async function signRelease({ github, git, version, target, branch, expect, signers, issued = new Date() }) {
   if (!signers.length) throw new Error('no signing key');
+  if (!branch) throw new Error('no branch to check the target against');
   const commit = git.commit(target);
-  const { tools, previous } = await buildReleaseTools(github, git, await github.releases(), { version, ref: commit });
+  const releases = await github.releases();
+  checkReleaseTarget(git, releases, { version, target: commit, branch });
+  const { tools, previous } = await buildReleaseTools(github, git, releases, { version, ref: commit });
   const toolsBytes = toolsJsonBytes(tools);
   const { digest } = indexOf(tools);
   if (expect && expect !== digest) throw new Error(`the index of release ${version} is ${digest}, not ${expect}, the one pushed: nothing signed`);
