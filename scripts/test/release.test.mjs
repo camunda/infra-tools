@@ -132,20 +132,23 @@ test('a previous tools.json is trusted only once its envelope verifies with the 
   assert.throws(() => verifyReleaseAssets('2.0.0', { tools: assets.tools, envelope: null }, keyring), { message: 'release 2.0.0: no index.envelope.json asset' });
 });
 
-test('the previous release is verified with the keyring at its tag, not a key added since', async () => {
-  const [key, later] = [keyPair(), keyPair()];
+test('the previous release is verified with the keyring at the target, not the one at its tag', async () => {
+  const [key, later, stranger] = [keyPair(), keyPair(), keyPair()];
   const r = await repo();
-  await r.commit({ 'tools/jq/tool.json': toolDefinition(), 'published/jq.json': record(versionItem('jq', '1.8.1')), ...keyringFiles(key) });
+  await r.commit({ 'tools/jq/tool.json': toolDefinition(), 'published/jq.json': record(versionItem('jq', '1.8.1')), ...keyringFiles(key, stranger) });
   r.tag('2.0.0');
-  const target = await r.commit({ 'published/jq.json': record(versionItem('jq', '1.8.1'), versionItem('jq', '1.8.2')), ...keyringFiles(later) });
+  // A rotation finished since the tag: later added, and stranger removed, say because it leaked.
+  const target = await r.commit({ 'published/jq.json': record(versionItem('jq', '1.8.1'), versionItem('jq', '1.8.2')), ...keyringFiles(later), [`action/keys/${stranger.keyId}.pem`]: null });
   assert.deepEqual(Object.keys(keyringAt(r.git, target)).sort(), [key.keyId, later.keyId].sort());
   const previousTools = toolsJson('2.0.0', { jq: [versionItem('jq', '1.8.1')] });
   const releases = [published('2.0.0', { id: 1 })];
   const github = (assets) => ({ asset: async (release, name) => (release.tag_name === '2.0.0' ? (assets[{ 'tools.json': 'tools', 'index.envelope.json': 'envelope' }[name]] ?? null) : null) });
-  const built = await buildReleaseTools(github(await signedAssets(previousTools, [key])), r.git, releases, { version: '2.1.0', ref: target });
-  assert.deepEqual(versions(built.tools), ['jq 1.8.1 r1', 'jq 1.8.2 r1']);
-  assert.equal(built.previous.version, '2.0.0');
-  await assert.rejects(buildReleaseTools(github(await signedAssets(previousTools, [later])), r.git, releases, { version: '2.1.0', ref: target }), /no valid signature from a known key/);
+  for (const signer of [key, later]) {
+    const built = await buildReleaseTools(github(await signedAssets(previousTools, [signer])), r.git, releases, { version: '2.1.0', ref: target });
+    assert.deepEqual(versions(built.tools), ['jq 1.8.1 r1', 'jq 1.8.2 r1']);
+    assert.equal(built.previous.version, '2.0.0');
+  }
+  await assert.rejects(buildReleaseTools(github(await signedAssets(previousTools, [stranger])), r.git, releases, { version: '2.1.0', ref: target }), /no valid signature from a known key/);
   await assert.rejects(buildReleaseTools(github({}), r.git, releases, { version: '2.1.0', ref: target }), { message: 'release 2.0.0: no tools.json asset' });
   // Without the previous release's tag, as in a shallow clone, the release fails.
   await assert.rejects(buildReleaseTools(github({}), r.git, [published('1.9.0')], { version: '2.1.0', ref: target }), /refs\/tags\/1\.9\.0: no such commit/);

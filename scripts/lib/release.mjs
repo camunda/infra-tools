@@ -87,7 +87,7 @@ export function verifyReleaseAssets(version, assets, keyring) {
 }
 
 // The verified tools.json of a published release or a draft (verifyReleaseAssets), read from its assets, with the keyring at ref:
-// the commit of its files.
+// the commit of the release being built, whose action is the one that will verify it.
 export async function releaseAssets(github, git, release, ref) {
   const [tools, envelope] = await Promise.all([github.asset(release, TOOLS_ASSET), github.asset(release, ENVELOPE_ASSET)]);
   return verifyReleaseAssets(release.tag_name, { tools, envelope }, keyringAt(git, ref));
@@ -110,11 +110,14 @@ export function releaseTools(git, { version, target, previous }) {
   return toolsJson(version, mergeTools({ previous: previous?.tools.tools ?? {}, changed, removed: removedAt(git, target) }));
 }
 
-// The tools.json of the release in progress (releaseTools), on the previous published release's verified assets (none: the
-// first signed release). releases: the GitHub releases. Returns it with the previous release ({ version, tools }, or null).
+// The tools.json of the release in progress (releaseTools), on the previous published release's assets (none: the first signed
+// release), verified with the keyring at ref, the target: a key removed since the previous release no longer vouches for it.
+// releases: the GitHub releases. Returns it with the previous release ({ version, tools }, or null).
 export async function buildReleaseTools(github, git, releases, { version, ref }) {
   const before = previousRelease(releases, version);
-  const previous = before && { version: before.tag_name, tools: (await releaseAssets(github, git, before, git.commit(`refs/tags/${before.tag_name}`))).tools };
+  // Its tag starts the diff: a clone without it fails here, before any download.
+  if (before) git.commit(`refs/tags/${before.tag_name}`);
+  const previous = before && { version: before.tag_name, tools: (await releaseAssets(github, git, before, ref)).tools };
   return { tools: releaseTools(git, { version, target: ref, previous }), previous };
 }
 

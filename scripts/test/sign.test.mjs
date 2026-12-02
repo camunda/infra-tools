@@ -74,7 +74,7 @@ test('the first signed release is built from every record and signed: its statem
   assert.match(stdout, /release 2\.0\.0: index sha256:[0-9a-f]{64}, on every record \(first signed release\)/);
 });
 
-test('a release is signed on the previous release verified with its tag keyring, the records changed since, only at the pushed digest', async (t) => {
+test('a release is signed on the previous release verified with the keyring at the target, the records changed since, only at the pushed digest', async (t) => {
   const repo = await setup();
   const [key, next] = [keyPair(), keyPair()];
   await repo.commit({ 'tools/node/tool.json': toolDefinition(), 'published/node.json': record(versionItem('node', '26.13.1')), ...keyringFiles(key) });
