@@ -85,6 +85,28 @@ test('record commits on main supersede no run', async () => {
   assert.equal(summary, '');
 });
 
+test('a run that is not superseded plans and pushes against the records of main\'s tip', async () => {
+  const run = git(origin, 'rev-parse', 'HEAD');
+  await commit({ 'published/node.json': '[{"version":"26.11.2"}]\n', 'published/jq.json': '[{"version":"1.8.2"}]\n' });
+  const plan = checkout('plan', run);
+  assert.equal((await guard(plan, run)).output, 'superseded=false\n');
+  assert.equal(await readFile(join(plan, 'published/node.json'), 'utf8'), '[{"version":"26.11.2"}]\n');
+  assert.equal(await readFile(join(plan, 'published/jq.json'), 'utf8'), '[{"version":"1.8.2"}]\n');
+  // A superseded run keeps its own: it publishes nothing.
+  await commit({ 'published/node.json': '[{"version":"26.11.3"}]\n', 'tools/node/tool.json': '{"lines":{"26":{}}}\n' });
+  const late = checkout('late', run);
+  assert.equal((await guard(late, run)).output, 'superseded=true\n');
+  assert.equal(await readFile(join(late, 'published/node.json'), 'utf8'), '[]\n');
+});
+
+test('a run before the first record commit has no records to take', async () => {
+  await rm(join(origin, 'published'), { recursive: true });
+  const run = await commit({});
+  const plan = checkout('plan', run);
+  assert.equal((await guard(plan, run)).output, 'superseded=false\n');
+  await assert.rejects(readFile(join(plan, 'published/node.json')), { code: 'ENOENT' });
+});
+
 test('the record job checks the run in a depth-1 checkout of the tip of main', async () => {
   const run = git(origin, 'rev-parse', 'HEAD');
   await commit({ 'published/node.json': '[{"version":"26.11.2"}]\n' });
