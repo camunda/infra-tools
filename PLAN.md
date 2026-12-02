@@ -74,11 +74,11 @@ Branch: `refactor-architecture`. This plan records the decisions taken while cha
 01. release-please opens the release PR from the commits since the last release; it is merged automatically, and release-please creates the draft `X.Y.Z` at the merge commit.
 02. Build `tools.json` and the index (D7).
 03. Verify each new entry: its manifest digest on `ghcr.io` equals the record, and every layer is present (HEAD).
-04. Copy each new entry to every mirror, with the same digests.
-05. Push `X.Y.Z-tools` to `ghcr.io` and every mirror.
+04. Push `X.Y.Z-tools` to `ghcr.io`.
+05. Copy each new entry and `X.Y.Z-tools` to every mirror, with the same digests.
 06. `sign` job (M1, M4): rebuild, compare, sign the statement, push the signature artifact everywhere.
 07. Add the release assets (`tools.json`, statement, signatures) and the notes.
-08. Smoke test: the newest released action installs from `X.Y.Z-tools`.
+08. Smoke test: the action at the release's commit (`uses: ./`) installs from `X.Y.Z-tools`; once the action has moved (ADR 0021), the newest released action does.
 09. Publish the draft, which creates the tag.
 10. Move `latest` on the mirrors, then on `ghcr.io`.
 11. Deploy the per-tool Renovate files to GitHub Pages.

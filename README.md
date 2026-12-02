@@ -36,11 +36,11 @@ A version that fails to build or test is a tool failure: it is listed, with its 
 Record commits keep a release-please release PR open ([Release](.github/workflows/release.yml), config in `.github/config/`) while no release is waiting to be published. Every day, the [Release merge](.github/workflows/release-merge.yml) workflow enables GitHub auto-merge on it as the Infra - Releases App (the repository setting "Allow auto-merge" must be on): GitHub merges it once its required checks pass; a release PR still open the next day (a required check fails), or any other failure of the workflow, alerts `#infra-alerts`. The merge creates release `X.Y.Z` as a draft, without its tag, which the Release workflow then completes ([ADR 0018](docs/adr/0018-resumable-release-built-on-the-previous-signed-release.md)):
 
 1. builds `tools.json` and the index from the previous release's signed `tools.json`, the records changed since and the `removed` versions;
-2. verifies each new entry against its record on `ghcr.io`;
-3. copies each new entry to every mirror, then pushes the `X.Y.Z-tools` index to `ghcr.io/camunda/infra-tools` and every mirror;
+2. verifies each new entry against its record on `ghcr.io`, then pushes the `X.Y.Z-tools` index to `ghcr.io/camunda/infra-tools`;
+3. copies each new entry and the index to every mirror;
 4. signs the index in the `sign` job, and pushes the signature next to it;
 5. adds `tools.json`, `index.envelope.json` and the notes to the draft;
-6. smoke tests the newest released action against `X.Y.Z-tools`;
+6. smoke tests the action at the release's commit against `X.Y.Z-tools` (the newest released action once it has moved, [ADR 0021](docs/adr/0021-the-action-lives-in-infra-global-github-actions.md));
 7. publishes the draft, which creates tag `X.Y.Z`;
 8. moves `latest` on the mirrors, then on `ghcr.io`;
 9. deploys the per-tool files that Renovate reads to GitHub Pages ([ADR 0019](docs/adr/0019-renovate-reads-a-public-pages-site.md)).
