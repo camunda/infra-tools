@@ -40,7 +40,7 @@ import { planTool } from '../lib/plan.mjs';
 import { moveTag, pushIndex, pushSignature, readIndex, readSignature } from '../lib/publish-index.mjs';
 import { attachRelease, prepareRelease, publishRelease } from '../lib/publish-release.mjs';
 import { Registry } from '../lib/registry.mjs';
-import { ENVELOPE_ASSET, TOOLS_ASSET, verifyReleaseAssets } from '../lib/release.mjs';
+import { ENVELOPE_ASSET, RELEASE_MANIFEST, TOOLS_ASSET, verifyReleaseAssets } from '../lib/release.mjs';
 import { readRecord } from '../lib/repository.mjs';
 import { signRelease } from '../lib/sign.mjs';
 import { parseToolDefinition } from '../lib/tool-definition.mjs';
@@ -54,6 +54,8 @@ const SOURCE = `ghcr.io/${REPOSITORY}`;
 const MIRROR_HOST = 'mirror.infra-tools.test';
 const MIRROR = `${MIRROR_HOST}/infra-tools`;
 const MIRROR_REPOSITORY = `${MIRROR}/${REPOSITORY}`;
+// The login of the Releases App, whose token release-please creates the drafts with.
+const RELEASES_APP = 'infra-releases[bot]';
 // Past the tools' minAge (1 day), within the 7 days before a missing platform is reported.
 const RELEASED = new Date(Date.now() - 2 * 86_400_000).toISOString();
 // The Ubuntu image the tests run on, to run an installed tool on Linux.
@@ -362,18 +364,20 @@ function noFailures(job, { failures }, lines) {
   if (failures.length) throw new Error(`release ${job}: ${failures.map((f) => Object.values(f.errors).join('\n')).join('\n')}\n${tail(lines.join('\n'))}`);
 }
 
-// A release, as release.yml runs it: release-please's draft at the copy's HEAD, prepare, sign, attach, the smoke test, publish.
-// Returns what prepare returned (release, target, tools, index), the sign job's result and the publish job's, and the log lines.
+// A release, as release.yml runs it: its release PR merged (the release-please manifest set to version), release-please's draft at
+// that commit of main, prepare, sign, attach, the smoke test, publish. Returns what prepare returned (release, target, tools,
+// index), the sign job's result and the publish job's, and the log lines.
 async function release(version, changelog) {
-  const target = git('rev-parse', 'HEAD');
-  await github.addRelease({ tag_name: version, draft: true, target_commitish: target, body: changelog });
+  await writeFile(join(repo, RELEASE_MANIFEST), `${JSON.stringify({ '.': version }, null, 2)}\n`);
+  const target = await commit(`chore(main): release ${version}`);
+  await github.addRelease({ tag_name: version, draft: true, target_commitish: target, body: changelog, author: { login: RELEASES_APP } });
   const lines = [];
   const common = { registry: source.registry, mirrors: [{ name: 'local', registry: mirror.registry }], repository: REPOSITORY, github, git: gitRepo, log: (line) => lines.push(line) };
   try {
-    const prepared = await prepareRelease(common);
+    const prepared = await prepareRelease({ ...common, branch: 'main', app: RELEASES_APP });
     noFailures('prepare', prepared, lines);
     assert.deepEqual([prepared.release, prepared.draft, prepared.target], [version, true, target]);
-    const signed = await signRelease({ github, git: gitRepo, version, target, expect: prepared.index, signers: [{ signer: key.signer, publicKeyPem: key.publicKeyPem }] });
+    const signed = await signRelease({ github, git: gitRepo, version, target, branch: 'main', expect: prepared.index, signers: [{ signer: key.signer, publicKeyPem: key.publicKeyPem }] });
     noFailures('attach', await attachRelease({ ...common, version, signed: { tools: signed.toolsBytes, envelope: envelopeBytes(signed.envelope) } }), lines);
     const smoke = await action(`${version}-smoke`, { tools: 'jq', toolCache: 'node', index: `${SOURCE}:${version}-tools`, mirror: false });
     assert.equal(smoke.status, 0, smoke.log);

@@ -14,6 +14,8 @@ import { moveTag, pushIndex, pushSignature, readSignature, verifyEntries } from 
 import { releaseFailureReport } from './release-failures.mjs';
 import {
   buildReleaseTools,
+  checkDraftAuthor,
+  checkReleaseTarget,
   ENVELOPE_ASSET,
   keyringAt,
   newEntries,
@@ -62,15 +64,16 @@ export function stepRunner({ onStep = async () => {}, log = () => {}, failAt } =
 // The steps before the publication: once a release is published, none is left to do.
 const PRE_PUBLISH = (mirrors) => ['index', ...mirrors.map((m) => `mirror.${m.name}`), 'sign', 'notes', 'smoke', 'undraft'];
 
-// The prepare job:
+// The prepare job, run from branch (origin/<the run's branch>), with app (the Releases App's login):
 // - drafts: the release in progress (lib/release.mjs releaseInProgress); without a draft, nothing more to do before the publication;
+//   a draft must be the app's, at a target in the history of branch that may release it (lib/release.mjs checkReleaseTarget);
 // - index: its tools.json built from git and the previous release (D7), its new tool images checked on registry against their
 //   records, and its X.Y.Z-tools index pushed to registry;
 // - mirror.<name>: its new tool images and its index copied to each mirror, same digests.
 // Nothing reads the index before it is signed and published, so the order of the registries does not matter; the sign job runs
 // once every registry holds it. Returns the release in progress (release: X.Y.Z, null without one; draft: whether it is a draft)
 // and, for a draft, its target commit, tools.json and index digest.
-export async function prepareRelease({ registry, mirrors = [], repository, github, git, ...hooks }) {
+export async function prepareRelease({ registry, mirrors = [], repository, github, git, branch, app, ...hooks }) {
   const { step, failures, resolve, log } = stepRunner(hooks);
   const result = (fields) => ({ release: null, draft: false, ...fields, failures, resolve });
   let releases;
@@ -79,7 +82,10 @@ export async function prepareRelease({ registry, mirrors = [], repository, githu
     releases = await github.releases();
     current = releaseInProgress(releases, repository);
     if (!current) return 'no release yet';
-    return current.draft ? `draft ${current.version} at ${current.ref}` : `no draft; ${current.version} published`;
+    if (!current.draft) return `no draft; ${current.version} published`;
+    checkDraftAuthor(current.release, app);
+    checkReleaseTarget(git, releases, { version: current.version, target: current.ref, branch });
+    return `draft ${current.version} at ${current.ref}, in the history of ${branch}`;
   };
   if (!(await step('drafts', undefined, drafts))) return result({});
   if (!current?.draft) {

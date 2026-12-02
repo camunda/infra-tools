@@ -53,6 +53,38 @@ export function releaseInProgress(releases, repository) {
   return latest && { version: latest.tag_name, release: latest, draft: false, ref: `refs/tags/${latest.tag_name}` };
 }
 
+// The release-please manifest, which the merged release PR sets to the version it releases.
+export const RELEASE_MANIFEST = '.github/config/.release-please-manifest.json';
+
+// Whether release version may be built and signed at commit target, checked by the prepare job and again, on its own, by the sign
+// job: target is in the history of branch (the reviewed branch the release runs from, origin/<run's branch>), so a draft aimed
+// at an unreviewed commit releases nothing; the release-please manifest at target names version, so target is the merge of its
+// release PR; and version is above every published release, so a signed number is never reused (D8). releases: the GitHub
+// releases, published ones at least. Throws naming the check that failed.
+export function checkReleaseTarget(git, releases, { version, target, branch }) {
+  const fail = (text) => {
+    throw new Error(`release ${version} at ${target}: ${text}`);
+  };
+  if (!git.isAncestor(target, branch)) fail(`not in the history of ${branch}: a release is built from reviewed commits only`);
+  let manifest;
+  try {
+    manifest = JSON.parse(git.show(target, RELEASE_MANIFEST) ?? 'null')?.['.'];
+  } catch {
+    // an invalid manifest names no version
+  }
+  if (manifest !== version) fail(`${RELEASE_MANIFEST} names ${manifest === undefined ? 'no version' : manifest}, not ${version}: not the merge of its release PR`);
+  const highest = previousRelease(releases);
+  if (highest && compareVersions(version, highest.tag_name) <= 0) fail(`not above ${highest.tag_name}, the highest published release: a release number is never reused`);
+}
+
+// Whether the draft of the release in progress is release-please's, created with the Releases App's token (app: its login,
+// <slug>[bot]): anyone who can push may draft a release. Throws otherwise.
+export function checkDraftAuthor(draft, app) {
+  if (!app) throw new Error('no Releases App login to check the draft against');
+  const author = draft.author?.login;
+  if (author !== app) throw new Error(`draft release ${draft.tag_name} (id ${draft.id}) was created by ${author ?? 'nobody known'}, not ${app}: delete it unless release-please created it`);
+}
+
 // The action's keyring at ref ({ keyId: PEM }, action/keys), keyed by the keyId of each key, whatever its file name.
 export function keyringAt(git, ref) {
   const pems = git
