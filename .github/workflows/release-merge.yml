@@ -1,9 +1,11 @@
 ---
 name: Release merge
 
-# Daily release: enables GitHub auto-merge on the open release PR of release-please as the Infra -
-# Releases App, no bypass actor of the main ruleset: GitHub merges it once its required checks pass (the "Allow auto-merge"
-# repository setting must be on), and release.yml then creates and publishes the release. A failure alerts #infra-alerts.
+# Daily release: enables GitHub auto-merge on the open release PR of release-please as the Infra - Releases App (the "Allow
+# auto-merge" repository setting must be on); GitHub merges it once it may, and release.yml then creates and publishes the
+# release. The Releases App bypasses the main ruleset through pull requests (PLAN.md M3): its merge needs no review, so the job
+# acts only on a release PR the App opened from release-please's branch that changes nothing but the changelog and the
+# release-please manifest. A failure alerts #infra-alerts.
 on:
   schedule:
   - cron: '0 5 * * *' # every day at 05:00 UTC
@@ -36,7 +38,7 @@ jobs:
           secret/data/products/infra/ci/infra-releases RELEASES_APP_ID;
           secret/data/products/infra/ci/infra-releases RELEASES_APP_KEY;
 
-    # The infra-releases App, no bypass actor: the merge waits on the ruleset's required checks.
+    # The infra-releases App, a pull-request bypass actor of the main ruleset (PLAN.md M3).
     - name: Generate a GitHub token
       id: app-token
       uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
@@ -46,23 +48,50 @@ jobs:
         permission-contents: write # the squash merge GitHub makes on auto-merge
         permission-pull-requests: write # enable auto-merge on the release PR
 
-    # The release PR of the run's branch (main; refactor-architecture on a manual run during its release tests, PLAN.md R1). A
-    # release PR labelled no-merge is left alone. One an earlier run already set to auto-merge, and still open, fails the run,
-    # naming it, unless its required checks are still running (gh pr checks exits 8 while one is pending, 1 when one fails). The
-    # checks are read with the job's token: the App's has no Checks permission.
+    # The release PR of the run's branch (main; refactor-architecture on a manual run during its release tests, PLAN.md R1):
+    # opened by the Releases App (APP, the login of the token's App) from release-please's branch of this repository (HEAD:
+    # its component is the package-name of .github/config/release-please-config.json), labelled autorelease: pending; one
+    # labelled no-merge is left alone. A release PR that changes any file but
+    # the changelog and the release-please manifest fails the run, unmerged. One an earlier run already set to auto-merge, and
+    # still open, fails the run, naming it, unless its required checks are still running (gh pr checks exits 8 while one is
+    # pending, 1 when one fails). The checks are read with the job's token: the App's has no Checks permission. The merge is
+    # bound to the head commit checked.
     - name: Enable auto-merge on the release PR
       env:
         GH_TOKEN: ${{ steps.app-token.outputs.token }}
         GH_REPO: ${{ github.repository }}
         CHECKS_TOKEN: ${{ github.token }}
         BASE: ${{ github.ref_name }}
+        HEAD: release-please--branches--${{ github.ref_name }}--components--infra-tools
+        APP: ${{ steps.app-token.outputs.app-slug }}[bot]
       run: |
-        PR=$(gh pr list --base "$BASE" --label "autorelease: pending" --json number,labels --jq '
-          [.[] | select(.labels | map(.name) | index("no-merge") | not)] | first | .number')
+        FOUND=$(gh api "repos/${GH_REPO}/pulls?state=open&base=${BASE}&head=${GH_REPO%%/*}:${HEAD}" --jq '
+          [.[] | select(.user.login == env.APP and .head.repo.full_name == env.GH_REPO and .head.ref == env.HEAD
+            and (.labels | map(.name) | index("autorelease: pending"))
+            and (.labels | map(.name) | index("no-merge") | not))]
+          | first // empty | "\(.number) \(.head.sha)"')
+        read -r PR HEAD_SHA <<<"$FOUND"
 
-        if [ -z "$PR" ] || [ "$PR" = "null" ]; then
+        if [ -z "${PR:-}" ]; then
           echo "No release PR found."
           exit 0
+        fi
+
+        # Only what release-please writes: anything else would reach the branch unreviewed.
+        UNEXPECTED=$(gh api --paginate "repos/${GH_REPO}/pulls/${PR}/files" --jq '.[].filename' |
+          grep -vxF -e CHANGELOG.md -e .github/config/.release-please-manifest.json || true)
+        if [ -n "$UNEXPECTED" ]; then
+          echo "::error::Release PR #${PR} changes files release-please does not write: $(tr '\n' ' ' <<<"$UNEXPECTED")"
+          {
+            echo "## Release PR #${PR} left unmerged"
+            echo
+            echo "It changes files other than \`CHANGELOG.md\` and \`.github/config/.release-please-manifest.json\`:"
+            echo
+            while IFS= read -r FILE; do echo "- ${FILE}"; done <<<"$UNEXPECTED"
+            echo
+            echo "Treat it as tampering until it is explained: see \`gh pr view ${PR} -R ${GH_REPO}\` and its commits."
+          } >>"${GITHUB_STEP_SUMMARY}"
+          exit 1
         fi
 
         AUTO_MERGE=$(gh pr view "$PR" --json autoMergeRequest --jq '.autoMergeRequest != null')
@@ -85,8 +114,8 @@ jobs:
           exit 1
         fi
 
-        echo "Enabling auto-merge on release PR #${PR}"
-        gh pr merge "$PR" --auto --squash
+        echo "Enabling auto-merge on release PR #${PR} at ${HEAD_SHA}"
+        gh pr merge "$PR" --auto --squash --match-head-commit "$HEAD_SHA"
 
     - name: Report failure
       if: failure()
