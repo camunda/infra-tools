@@ -12,10 +12,10 @@
 // its tool, version, tag, failing step (build or test) and log excerpt are written to that file as JSON, and
 // to the job summary ($GITHUB_STEP_SUMMARY), and it exits successfully. A failed push still fails: it is a run failure.
 import { execFileSync, spawn } from 'node:child_process';
-import { appendFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { parseArgs } from 'node:util';
-import { buildTarget, pushBuild, upstreamDigests } from './lib/build.mjs';
+import { buildTarget, pushBuild, upstreamChanges, upstreamDigests } from './lib/build.mjs';
 import { buildFailureSummary, logExcerpt } from './lib/reconcile-failures.mjs';
 import { Registry } from './lib/registry.mjs';
 import { readRecord, readToolDefinition, ROOT } from './lib/repository.mjs';
@@ -47,10 +47,7 @@ const commit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: ROOT, encoding:
 
 // The upstream stage (build/tool.Dockerfile, exported by the Bake target `upstream`) holds the sha256 of the upstream artifact
 // each platform was built from, as its install.sh checked it.
-// FALLBACK: until build/docker-bake.hcl has the `upstream` target, every platform built gets null (no upstream digest recorded).
-const bakeFile = await readFile(join(ROOT, 'build/docker-bake.hcl'), 'utf8');
-const exportsUpstream = /^target\s+"upstream"/m.test(bakeFile);
-const upstreamTargets = exportsUpstream ? ['upstream', '--set', `upstream.output=type=local,dest=${upstreamDir},platform-split=true`] : [];
+const upstreamTargets = ['upstream', '--set', `upstream.output=type=local,dest=${upstreamDir},platform-split=true`];
 
 // Keeps the end of a Bake output only, where its error is.
 const LOG_LENGTH = 1_000_000;
@@ -70,6 +67,16 @@ async function bake(...args) {
   return status === 0 ? null : log;
 }
 
+// Hands a tool failure over to its failure issue (--failure) and exits successfully.
+async function toolFailure(step, excerpt) {
+  const failure = { tool: target.tool, version: target.version, tag: target.tag, step, excerpt };
+  await mkdir(dirname(values.failure), { recursive: true });
+  await writeFile(values.failure, `${JSON.stringify(failure, null, 2)}\n`);
+  if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, buildFailureSummary(failure));
+  console.log(`::warning title=${target.tool} ${target.version} failed::the ${step} step failed: handed over to its failure issue, see the job summary`);
+  process.exit(0);
+}
+
 console.log(`${target.tool} ${target.version}: build and test on ${platforms} (${target.tag}${values.reuse ? `, other platforms from ${values.reuse}` : ''})`);
 await rm(join(ROOT, layout), { recursive: true, force: true });
 await rm(join(ROOT, upstreamDir), { recursive: true, force: true });
@@ -77,15 +84,16 @@ for (const [step, args] of [['build', ['--provenance=false', 'tool', ...upstream
   const log = await bake(...args);
   if (log === null) continue;
   if (!values.failure) throw new Error(`docker buildx bake ${args.at(-1)} failed for ${target.tool} ${target.version}`);
-  const failure = { tool: target.tool, version: target.version, tag: target.tag, step, excerpt: logExcerpt(log) };
-  await mkdir(dirname(values.failure), { recursive: true });
-  await writeFile(values.failure, `${JSON.stringify(failure, null, 2)}\n`);
-  if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, buildFailureSummary(failure));
-  console.log(`::warning title=${target.tool} ${target.version} failed::the ${step} step failed: handed over to its failure issue, see the job summary`);
-  process.exit(0);
+  await toolFailure(step, logExcerpt(log));
 }
-if (!exportsUpstream) console.log('::warning title=No upstream digest::build/docker-bake.hcl has no upstream target: the upstream digests are recorded as null');
 const upstream = await upstreamDigests(join(ROOT, upstreamDir), platforms.split(','));
+// A rebuild of a recorded version must start from the same upstream artifact (PLAN.md A7): upstream replaced it, or someone did.
+const changed = upstreamChanges(recorded, upstream);
+if (changed.length) {
+  const message = `the upstream artifact changed since ${recorded.tag}: ${changed.join(', ')}`;
+  if (!values.failure) throw new Error(`${target.tool} ${target.version}: ${message}`);
+  await toolFailure('build', message);
+}
 await writeFile(join(ROOT, `${layout}.upstream.json`), `${JSON.stringify(upstream, null, 2)}\n`);
 if (values.push) {
   const registry = new Registry(values.push);

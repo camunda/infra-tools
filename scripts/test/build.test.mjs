@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, beforeEach, test } from 'node:test';
-import { buildTarget, pushBuild, upstreamDigests } from '../lib/build.mjs';
+import { buildTarget, pushBuild, upstreamChanges, upstreamDigests } from '../lib/build.mjs';
 import { parseRecord, recordJson } from '../lib/contract.mjs';
 import { sha256 } from '../lib/oci.mjs';
 import { mergeRecord } from '../lib/record.mjs';
@@ -212,4 +212,11 @@ test('a failed record commit is repaired by the next run, which overwrites the u
   const { items } = mergeRecord(record, [pushed.item]);
   assert.equal(items[0].platforms['linux/amd64'].digest, second.layout.platforms.amd64.layer, 'the record holds what the tag now serves');
   await assert.rejects(pushBuild({ registry, tool: node, target: target(), dir: second.dir, record: items, upstream: second.upstream, publishedAt }), /is recorded at r1/);
+});
+
+test('a rebuild must start from the upstream artifact its version was recorded with', () => {
+  const recorded = { platforms: { 'linux/amd64': { upstream: `sha256:${'a'.repeat(64)}` }, 'linux/arm64': { upstream: null } } };
+  assert.deepEqual(upstreamChanges(recorded, { 'linux/amd64': `sha256:${'a'.repeat(64)}`, 'linux/arm64': `sha256:${'b'.repeat(64)}` }), []);
+  assert.deepEqual(upstreamChanges(recorded, { 'linux/amd64': `sha256:${'c'.repeat(64)}` }), ['linux/amd64']);
+  assert.deepEqual(upstreamChanges(undefined, { 'linux/amd64': `sha256:${'c'.repeat(64)}` }), []);
 });

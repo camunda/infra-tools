@@ -69,6 +69,14 @@ export async function upstreamDigests(dir, platforms) {
   return digests;
 }
 
+// The platforms whose upstream digest differs from the one recorded for the same version (recorded: its record item, if any).
+// A platform without a digest on either side has nothing to compare.
+export function upstreamChanges(recorded, upstream) {
+  return Object.entries(upstream)
+    .filter(([p, digest]) => digest && recorded?.platforms[p]?.upstream && recorded.platforms[p].upstream !== digest)
+    .map(([p]) => p);
+}
+
 // Pushes the tested OCI layout of a build (dir) as its tag, and returns its record item and the digest of its image index
 // (index). record: the tool's record items. A recorded tag, or a revision at or below the version's recorded one, is never
 // pushed: published tool images never change. A tag without a record is not published and is overwritten (PLAN.md D3, A1),
