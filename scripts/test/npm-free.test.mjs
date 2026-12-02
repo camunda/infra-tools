@@ -28,7 +28,7 @@ async function npmOf(script) {
 }
 
 // The scripts of reconcile.yml, release.yml and ci.yml jobs without npm ci.
-const WITHOUT_NPM = ['build.mjs', 'completeness.mjs', 'record.mjs', 'publish.mjs', 'run-failure.mjs', 'release.mjs', 'sign.mjs', 'failure-issues.mjs', 'test/action-registry.mjs'];
+const WITHOUT_NPM = ['build.mjs', 'check-keys.mjs', 'completeness.mjs', 'record.mjs', 'publish.mjs', 'run-failure.mjs', 'release.mjs', 'sign.mjs', 'failure-issues.mjs', 'test/action-registry.mjs'];
 
 for (const script of WITHOUT_NPM) {
   test(`${script} loads no npm package: its jobs run without npm ci`, async () => {

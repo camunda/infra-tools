@@ -1,0 +1,2 @@
+# The keyIds of the test keys, one per line: keys that sign the releases of a test branch only, never in the keyring on main.
+# CI (scripts/check-keys.mjs --no-test-keys) fails on main, and on pull requests into it, while action/keys/ holds one of them.
