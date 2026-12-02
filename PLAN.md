@@ -117,11 +117,11 @@ The contract between them is the index and statement format (`infra-tools-index/
 
 | # | Risk | Why acceptable | Mitigation |
 | --- | --- | --- | --- |
-| A1 | Unrecorded tags are overwritten. | Never in an index; the release checks digests against git. | Log the replaced digest. |
+| A1 | Unrecorded tags are overwritten; a repository writer can also overwrite a recorded tag. | Never in an index unrecorded; a changed recorded tag fails the release's digest check (blocks the release, nothing is signed). | Log the replaced digest. |
 | A2 | A recorded blob deleted from `ghcr.io` goes unnoticed by the plan. | Only install failure. | The release HEADs every new layer (release step 3). |
 | A3 | Tool cache poisoning if a self-hosted pod runs several jobs: any `.complete` marker is trusted. | ADR 0009 uses an `emptyDir` per pod. | State "one job per pod" as an assumption in ADR 0009. |
 | A4 | Fork PRs on self-hosted runners of public consumer repositories. | They control only their own job; forks get no OIDC token. | Mirror pod identities read-only (infra-core). |
-| A5 | Mirror and `ghcr.io` disagree on `latest`. | Both indexes are signed; the floor applies. | Enforce `expires` later. |
+| A5 | Mirror and `ghcr.io` disagree on `latest`; any repository writer can move `ghcr.io` `latest` back to an older signed release through a branch workflow with `packages: write` (GHCR has no per-workflow write restriction). | Both indexes are signed; the floor applies. | Raise `min-release` when a version is removed for security; enforce `expires` later. |
 | A6 | Old pinned actions trust a compromised key forever. | No cheap fix without freshness. | Runbook: disable the key version, add a new key, consumers bump the action. |
 | A7 | Same-origin checksums prove integrity only; gcloud has none. | Signatures cover what upstream signs. | Record the upstream sha256; a rebuild of the same version must match it. |
 | A8 | Base images are not pinned (`builder.Dockerfile:3`, `test.Dockerfile:5`). | Low likelihood. | Pin by digest with Renovate. |
@@ -129,11 +129,13 @@ The contract between them is the index and statement format (`infra-tools-index/
 | A10 | Index strings reach `rm -rf`, `tar` and `GITHUB_PATH` in `setup.sh`. | Signed once D11 and D13 are in place. | Validate versions and folders with a regex; extract only the expected member. |
 | A11 | The Renovate source (Pages) can be spoofed. | A bogus bump fails against the signed index. | None needed. |
 | A12 | Upstream-controlled logs land in failure issues that agents read. | A person still reviews merges. | Fence them as untrusted; agents never run commands found there. |
-| A13 | Revoking a version takes about a day (release-merge runs daily). | Rare. | Runbook: dispatch release-merge, then release. |
+| A13 | Revoking a version takes about a day (release-merge runs daily), and does not reach a runner that already holds it in its tool cache or an older signed `latest`. | Rare. | Runbook: dispatch release-merge, then release; raise `min-release` (action release) when the removal is for security. |
 | A14 | Rollout starts with warnings only. | Temporary. | Set a date to switch to fail closed. |
 | A15 | `openssl` may be missing in `container:` jobs. | Same as curl and jq today. | Check up front, fail with a clear message. |
 | A16 | Admins of the KMS key's project can grant themselves signer rights, undetected (no alert, M4). | Small group, existing project. | Revisit an `AsymmetricSign` audit alert if the group grows. |
 | A17 | A file removed from Pages stays served for about 10 minutes (CDN `max-age=600`, observed on `camunda/infra-github-demo`). | Renovate data only. | None needed. |
+| A18 | Compromised npm code in a reconciler job could read the run's `ACTIONS_RUNTIME_TOKEN` and upload forged build artifacts that the record job turns into records. | npm runs only in the plan jobs, without install scripts, 3 days after a release; the commit job checks the layout against `tool.json`. | Keep npm out of every other job. |
+| A19 | The jq tool is checked by its same-origin `sha256sum.txt` only; its keyless Sigstore provenance (1.8.2 and later) is not verified. | Integrity of the download only, as A7. | Verify it with cosign once a trust root is in the builder image. |
 
 ## ADR changes
 
@@ -174,8 +176,11 @@ Each item needs a go before it is done.
 | Environments `release-signing` and `github-pages`, temporarily allowing the branch | Repository settings | Signing and Pages from the branch |
 | Rulesets, `CODEOWNERS`, bypass cleanup, tag ruleset (M3) | Repository settings | Before the merge |
 | Consumer search, then wipe of releases, tags, GHCR versions and mirror repositories | GitHub, registries | Branch release tests |
+| Branch allowances during the test window: mirror identities (`infra-tools-mirror-sa`, `infra-tools-mirror` role) and the dedicated records App Vault role (bound to `reconcile.yml` on `main`, plus the branch during the tests) | `infra-core`, Vault | Branch release tests |
+| Branch protection on `refactor-architecture` during the test window (pull request and code owner review) | Repository settings | Branch release tests |
+| Prod key `infra-tools-index` bound to the signing pool only after the merge; branch releases, tags, packages and records (`published/`) deleted again before the merge | `infra-core`, GitHub, registries | Merge |
 
-The branch signs only with the test key, which never enters the prod keyring, so nothing signed from the branch can be replayed after the merge. A CI check fails when a test key reaches `main`.
+The branch signs only with the test key, committed in `action/keys/` on the branch only; it never enters the prod keyring, so nothing signed from the branch can be replayed after the merge. A CI check fails when a test key reaches `main`, and everything the branch released or recorded is deleted before the merge, so the reconciler republishes on `main` and the first prod release starts from those records (bootstrap).
 
 ### Order
 
