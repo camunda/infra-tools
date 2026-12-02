@@ -6,7 +6,7 @@
   },
   "publish": {
     "lines": {
-      "1": { "from": "1.8.2" }
+      "1": { "from": "1.8.2", "revisions": { "1.8.2": 2 }, "reason": "R5 release test: a new revision replaces the published one" }
     }
   },
   "install": {

@@ -12,6 +12,10 @@
       }
     }
   },
+  "removed": {
+    "versions": ["26.13.1"],
+    "reason": "R6 release test: a removed version leaves the next index"
+  },
   "setup": {
     "action": "actions/setup-node",
     "versionInput": "node-version"
