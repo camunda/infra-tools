@@ -1,35 +1,56 @@
 // Usage: node build.mjs <tool> <version> [--revision <n>] [--platforms <os/arch>,...] [--reuse <tag>]
-//          [--push <registry>/<repository>] [--failure <file>]
+//          [--push <registry>/<repository>] [--record <file>] [--failure <file>]
 // Builds the tool image of one tool version into build/out/<tag> (an OCI layout) and runs its test.sh against it on each
-// platform of --platforms, every platform by default (build/docker-bake.hcl). --revision: the plan's, the tool definition's by
-// default. With --push, pushes that tested layout as <tag>, never over an existing tag; with --reuse, its image index also
-// lists the other platforms of that published tool image, as they are. Without --push (dry run), a published version the
-// tool definition no longer publishes is built too, from its catalog entry (lib/build.mjs).
+// platform of --platforms, every platform by default (build/docker-bake.hcl); writes the sha256 of the upstream artifact of
+// each platform built to build/out/<tag>.upstream.json ({ "linux/amd64": "sha256:<hex>" or null }). --revision: the plan's,
+// the tool definition's by default. With --push, pushes that tested layout as <tag> (lib/build.mjs pushBuild): over a tag
+// without a record, logging its replaced digest, never over a recorded one; with --reuse, its image index also lists the other
+// platforms of that recorded tag, by their recorded manifest digests. --record writes what the record job records to that
+// file: { tool, item (its record item), index (its image index digest), commit (its build commit) }. Without --push (dry
+// run), a recorded version the tool definition no longer publishes is built too, from its record item (lib/build.mjs).
 // With --failure, a build or test that fails is a tool failure, handed over to its failure issue instead of failing (ADR 0012):
 // its tool, version, tag, failing step (build or test) and log excerpt are written to that file as JSON, and
 // to the job summary ($GITHUB_STEP_SUMMARY), and it exits successfully. A failed push still fails: it is a run failure.
 import { execFileSync, spawn } from 'node:child_process';
-import { appendFile, mkdir, rm, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { parseArgs } from 'node:util';
-import { buildTarget } from './lib/build.mjs';
-import { pushOciLayout } from './lib/oci-layout.mjs';
+import { buildTarget, pushBuild, upstreamDigests } from './lib/build.mjs';
 import { buildFailureSummary, logExcerpt } from './lib/reconcile-failures.mjs';
 import { Registry } from './lib/registry.mjs';
-import { readCatalog, readToolDefinition, ROOT } from './lib/repository.mjs';
+import { readRecord, readToolDefinition, ROOT } from './lib/repository.mjs';
 import { PLATFORMS } from './lib/tool-definition.mjs';
 
-const options = { revision: { type: 'string' }, platforms: { type: 'string' }, reuse: { type: 'string' }, push: { type: 'string' }, failure: { type: 'string' } };
+const options = {
+  revision: { type: 'string' },
+  platforms: { type: 'string' },
+  reuse: { type: 'string' },
+  push: { type: 'string' },
+  record: { type: 'string' },
+  failure: { type: 'string' },
+};
 const { values, positionals } = parseArgs({ options, allowPositionals: true });
 const [name, version] = positionals;
-if (!name || !version) throw new Error('usage: node build.mjs <tool> <version> [--revision <n>] [--platforms <os/arch>,...] [--reuse <tag>] [--push <registry>/<repository>] [--failure <file>]');
-const catalogEntry = values.push ? undefined : (await readCatalog(name)).find((e) => e.version === version);
+if (!name || !version) {
+  throw new Error('usage: node build.mjs <tool> <version> [--revision <n>] [--platforms <os/arch>,...] [--reuse <tag>] [--push <registry>/<repository>] [--record <file>] [--failure <file>]');
+}
+const tool = await readToolDefinition(name);
+const record = await readRecord(name);
+const recorded = values.push ? undefined : record.find((item) => item.version === version);
 const revision = values.revision ? Number(values.revision) : undefined;
-const target = buildTarget(await readToolDefinition(name), version, { catalogEntry, revision });
+const target = buildTarget(tool, version, { recorded, revision });
 const platforms = values.platforms || PLATFORMS.join(',');
 const layout = join('build/out', target.tag);
+const upstreamDir = `${layout}.upstream`;
 // The build commit, annotated on the tool image (build/docker-bake.hcl).
 const commit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: ROOT, encoding: 'utf8' }).trim();
+
+// The upstream stage (build/tool.Dockerfile, exported by the Bake target `upstream`) holds the sha256 of the upstream artifact
+// each platform was built from, as its install.sh checked it.
+// FALLBACK: until build/docker-bake.hcl has the `upstream` target, every platform built gets null (no upstream digest recorded).
+const bakeFile = await readFile(join(ROOT, 'build/docker-bake.hcl'), 'utf8');
+const exportsUpstream = /^target\s+"upstream"/m.test(bakeFile);
+const upstreamTargets = exportsUpstream ? ['upstream', '--set', `upstream.output=type=local,dest=${upstreamDir},platform-split=true`] : [];
 
 // Keeps the end of a Bake output only, where its error is.
 const LOG_LENGTH = 1_000_000;
@@ -51,7 +72,8 @@ async function bake(...args) {
 
 console.log(`${target.tool} ${target.version}: build and test on ${platforms} (${target.tag}${values.reuse ? `, other platforms from ${values.reuse}` : ''})`);
 await rm(join(ROOT, layout), { recursive: true, force: true });
-for (const [step, args] of [['build', ['--provenance=false', 'tool']], ['test', ['test']]]) {
+await rm(join(ROOT, upstreamDir), { recursive: true, force: true });
+for (const [step, args] of [['build', ['--provenance=false', 'tool', ...upstreamTargets]], ['test', ['test']]]) {
   const log = await bake(...args);
   if (log === null) continue;
   if (!values.failure) throw new Error(`docker buildx bake ${args.at(-1)} failed for ${target.tool} ${target.version}`);
@@ -62,7 +84,16 @@ for (const [step, args] of [['build', ['--provenance=false', 'tool']], ['test', 
   console.log(`::warning title=${target.tool} ${target.version} failed::the ${step} step failed: handed over to its failure issue, see the job summary`);
   process.exit(0);
 }
+if (!exportsUpstream) console.log('::warning title=No upstream digest::build/docker-bake.hcl has no upstream target: the upstream digests are recorded as null');
+const upstream = await upstreamDigests(join(ROOT, upstreamDir), platforms.split(','));
+await writeFile(join(ROOT, `${layout}.upstream.json`), `${JSON.stringify(upstream, null, 2)}\n`);
 if (values.push) {
-  await pushOciLayout(new Registry(values.push), join(ROOT, layout), target.tag, { reuse: values.reuse });
-  console.log(`${target.tool} ${target.version}: pushed ${values.push}:${target.tag}`);
+  const registry = new Registry(values.push);
+  const publishedAt = new Date().toISOString();
+  const pushed = await pushBuild({ registry, tool, target, dir: join(ROOT, layout), record, reuse: values.reuse, upstream, publishedAt });
+  console.log(`${target.tool} ${target.version}: pushed ${values.push}:${target.tag}@${pushed.index}`);
+  if (values.record) {
+    await mkdir(dirname(values.record), { recursive: true });
+    await writeFile(values.record, `${JSON.stringify({ tool: tool.name, ...pushed, commit }, null, 2)}\n`);
+  }
 }
