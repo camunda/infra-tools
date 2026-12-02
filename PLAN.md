@@ -172,8 +172,8 @@ Each item needs a go before it is done.
 | Item | Where | For |
 | --- | --- | --- |
 | Pool `infra-tools-signing`, test key `infra-tools-index-test`, prod key `infra-tools-index` | `infra-core` Terraform | Signing; during the branch tests the pool also accepts `refs/heads/refactor-architecture`, removed at merge |
-| Dedicated record App and its Vault role | Org admin | M2 |
-| Environments `release-signing` and `github-pages`, temporarily allowing the branch | Repository settings | Signing and Pages from the branch |
+| Dedicated record App and its Vault role (secret `VAULT_RECORDS_JWT_ROLE`, not the shared `VAULT_JWT_ROLE`) | Org admin | M2 |
+| Environments `release-signing`, `github-pages` and `records` (the commit job, M2), temporarily allowing the branch | Repository settings | Signing, Pages and record commits from the branch |
 | Rulesets, `CODEOWNERS`, bypass cleanup, tag ruleset (M3) | Repository settings | Before the merge |
 | Consumer search, then wipe of releases, tags, GHCR versions and mirror repositories | GitHub, registries | Branch release tests |
 | Branch allowances during the test window: mirror identities (`infra-tools-mirror-sa`, `infra-tools-mirror` role) and the dedicated records App Vault role (bound to `reconcile.yml` on `main`, plus the branch during the tests) | `infra-core`, Vault | Branch release tests |
