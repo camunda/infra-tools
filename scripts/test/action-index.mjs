@@ -91,10 +91,11 @@ export async function copyAction(dir, { keys = [], minRelease } = {}) {
 }
 
 // An http proxy (curl's http_proxy) sending each host of routes ({ host: '127.0.0.1:<port>' }) to its fake, others as they are;
-// routes can change while it runs.
-export async function startProxy(routes) {
+// routes can change while it runs. onRequest: called with each request, as `<method> <host><path>` (e.g. GET ghcr.io/v2/…).
+export async function startProxy(routes, { onRequest = () => {} } = {}) {
   const proxy = createServer((req, res) => {
     const url = new URL(req.url);
+    onRequest(`${req.method} ${url.host}${url.pathname}`);
     const [hostname, port] = (routes[url.host] ?? url.host).split(':');
     const forward = request({ hostname, port, path: url.pathname + url.search, method: req.method, headers: req.headers }, (answer) => {
       res.writeHead(answer.statusCode, answer.headers);
