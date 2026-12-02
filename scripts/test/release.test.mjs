@@ -210,6 +210,13 @@ test('release notes list added, replaced and removed versions once per version, 
   ].join('\n'));
 });
 
+// A new revision built from the build cache, or reproducibly, has the layers of the revision it replaces: the index still points to
+// its tag.
+test('release notes list a new revision with the same layers as replaced', () => {
+  const notes = releaseNotes({ version: '0.2.0', previousVersion: '0.1.0', repository: 'camunda/infra-tools', before: both('jq', '1.8.2', 1, 'j', '1'), after: both('jq', '1.8.2', 2, 'j', '1') });
+  assert.match(notes, /### 🔁 Replaced\n\n.*\n.*\n\| jq \| 1\.8\.2 \| 1 \| r1 → r2 \| \[jq-1\.8\.2-r2\]/);
+});
+
 test('the first release has no previous index, and a release without tool changes says so', () => {
   const after = both('maven', '3.9.16', 1, 'm');
   assert.match(releaseNotes({ version: '0.1.0', repository: 'camunda/infra-tools', before: [], after }), /^Index: `0\.1\.0-tools`\n\n### ➕ Added\n/);
