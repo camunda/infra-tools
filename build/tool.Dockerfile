@@ -10,5 +10,10 @@ ARG ARCH_FOLDERS
 COPY --chmod=755 . /src/
 RUN install-tool /src
 
+# The sha256 of the upstream artifact (sha256:<hex>; empty when upstream publishes no checksum) as the file /upstream: not part of
+# the tool image, exported by the `upstream` target of build/docker-bake.hcl.
+FROM scratch AS upstream
+COPY --from=install /upstream /upstream
+
 FROM scratch
 COPY --from=install /opt/hostedtoolcache/ /opt/hostedtoolcache/
