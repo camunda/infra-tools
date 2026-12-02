@@ -150,7 +150,8 @@ export function newEntries(previous, tools) {
 // One tool version.
 const versionKey = (e) => `${e.tool}|${e.version}`;
 
-// Tool versions added, replaced (new revision) and removed between two indexes, once per version.
+// Tool versions added, replaced (new revision, even with the same layers: a rebuild can be reproducible) and removed between two
+// indexes, once per version.
 function diffIndex(before, after) {
   const byVersion = (entries) => {
     const versions = new Map();
@@ -168,7 +169,7 @@ function diffIndex(before, after) {
   for (const [key, item] of newVersions) {
     const old = oldVersions.get(key);
     if (!old) changes.added.push(item);
-    else if (JSON.stringify(old.digests) !== JSON.stringify(item.digests)) changes.replaced.push({ ...item, previousRevision: old.revision });
+    else if (old.revision !== item.revision || JSON.stringify(old.digests) !== JSON.stringify(item.digests)) changes.replaced.push({ ...item, previousRevision: old.revision });
   }
   for (const [key, item] of oldVersions) if (!newVersions.has(key)) changes.removed.push(item);
   return changes;
