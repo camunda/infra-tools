@@ -345,8 +345,8 @@ jobs:
         jwtGithubAudience: ${{ secrets.VAULT_JWT_AUDIENCE }}
         exportEnv: false # we rely on step outputs, no need for environment variables
         secrets: |
-          secret/data/products/infra/ci/infra-tools-records RECORDS_APP_ID;
-          secret/data/products/infra/ci/infra-tools-records RECORDS_APP_KEY;
+          secret/data/products/infra-tools/ci/records RECORDS_APP_ID;
+          secret/data/products/infra-tools/ci/records RECORDS_APP_KEY;
 
     # The record commit pushed by an App starts the Release workflow, which a job token's would not.
     - name: Generate a GitHub token
