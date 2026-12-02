@@ -8,3 +8,7 @@ A curated list of packages per Ubuntu release is built into one apt repository, 
 - **A local repository per job**: every job downloads and indexes the packages again.
 - **An Artifact Registry apt proxy**: GCP only, and does not cover GitHub-hosted runners.
 - **Ubuntu snapshots**: not verified yet; left for later.
+
+## Amendment: the apt repository goes into the signed index
+
+The apt artifacts go into the signed index and are copied to the mirrors like tool images (ADR 0017, ADR 0018), so the digest that pins the apt repository is covered by the signature of the release. This is still implemented later: the decision above stands.

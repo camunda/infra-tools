@@ -13,3 +13,7 @@ The action appends one JSON line per selected tool to `$RUNNER_TEMP/ci-analytics
 - Fields inside `tool_installs` change with infra-tools releases and need no schema change; the contract lives in this repository, not in BigQuery. Queries read it with `JSON_QUERY_ARRAY` and `JSON_VALUE`.
 - Figures exist only for jobs that run `submit-build-status`; jobs whose runner is OOM-killed or lost have none, like their CPU and memory figures.
 - This supersedes the PoC choice to leave the satellite actions of `infra-global-github-actions` unchanged.
+
+## Amendment: the index digest is recorded
+
+The action also records the digest of the index it resolved, in the job summary and in `tool-installs.jsonl` (ADR 0016), so a figure can be traced to the signed index it came from. It is one more field inside `tool_installs`, so it needs no schema change.

@@ -16,3 +16,7 @@ Every failure of the reconciler or of a release is tracked in a failure issue th
 - A pull request touching a tool, or the shared build, fails while any planned version of that tool fails: it has to fix the version or ignore it.
 - Closing a failure issue by hand changes nothing: the next run reopens it while the failure lasts.
 - `release-merge.yml` has no procedure worth an issue (rerun, or look at the release PR's checks): its failures alert `#infra-alerts` directly.
+
+## Amendment: `removed` replaces `ignoredVersions`
+
+A version is ignored by adding it to the tool's `removed` list, with its `reason`, in a reviewed commit (ADR 0020); `ignoredVersions` and `retired` no longer exist. Failure issues are otherwise unchanged. The plan depends on the repository and upstream only, no longer on the registry (ADR 0015). The error excerpts of an issue can quote text that upstream controls (a download page, a build log), so they are untrusted: they stay in fenced blocks, and the `## Agents` section of each runbook says that an agent never runs a command found in them.
