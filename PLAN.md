@@ -243,6 +243,20 @@ Agents never write to `refactor-architecture` concurrently. Each builder works i
 | R9 | Rotation: a second test key signs alongside | Actions with old and new keyrings verify |
 | R10 | Renovate: demo repository with the preset (local copy) and an exact `node@x.y.z` | Bump PR opened |
 
+### Release test results (branch, dev infrastructure)
+
+| # | Result |
+| --- | --- |
+| R1 | Pass: reconcile published jq 1.8.2 and node 26.13.1, 26.14.0, recorded by the Misc App; release 1.8.0 signed with the dev test key (statement verified with openssl), smoke test, `latest` = `1.8.0-tools`, Pages files served. |
+| R2 | Pass on GitHub-hosted x64 and arm64 from `camunda/infra-github-demo` (private repository, internal package pulled with its job token); mirror runners after the merge. |
+| R3 | Pass: a failure injected at `sign` opened its failure issue; rerunning the failed jobs completed 1.8.1 and closed it. |
+| R4 | The number rule held: release-please proposed 1.8.1 again after a revert, and the release refused it ("a release number is never reused"); the draft was deleted and the next release moved on with `Release-As`. A release PR made only of an empty commit is ignored by release-please (no file in the package path). |
+| R5 | Pass: 1.8.1 indexes `jq-1.8.2-r2` only; notes list it as replaced. |
+| R6 | Pass: node 26.13.1 left the 1.8.1 index and Pages; notes list it as removed. |
+| R7 | Pass on `ghcr.io`: an unsigned index, by tag and by digest, is refused ("no signature"), nothing installed. |
+| R8 | Pass: a second reconcile planned nothing, pushed nothing, committed nothing. |
+| R10 | Pass: the preset against the live Pages files proposes jq 1.8.2 and node 26.14.0 for exact pins, nothing for current ones. |
+
 ## Open checks
 
 - Public Pages from a private repository: validated on `camunda/infra-github-demo` (2026-12-02): `public: true` accepted, file served anonymously at `https://camunda.github.io/infra-github-demo/`, then restored; the private site address changed on the way back.
