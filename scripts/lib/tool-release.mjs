@@ -5,8 +5,9 @@ import { folderVersion } from './versions.mjs';
 
 const MB = 1024 * 1024;
 
-// recorded: a recorded tool version that needs its tool release (lib/reconcile.mjs recordRun unreleased). layers: its layer
-// per platform (Registry.toolImageLayers); digest: its image digest; image: <registry>/<repository> it is pushed to;
+// recorded: a recorded tool version that needs its tool release ({ version, line, revision, tag, upstream }). layers: its layer
+// per platform ({ 'linux/amd64': { digest, size } }, its record item's platforms); digest: its image digest; image:
+// <registry>/<repository> it is pushed to;
 // repository: owner/name; commit: the build commit. Returns the GitHub REST API fields of the release.
 export function toolRelease({ tool, recorded, layers, digest, image, repository, commit }) {
   const plain = isPlainTool(tool);
@@ -43,26 +44,12 @@ export function toolRelease({ tool, recorded, layers, digest, image, repository,
   };
 }
 
-// The annotation of a tool image's index holding its build commit, set by scripts/build.mjs (build/docker-bake.hcl).
-const BUILD_COMMIT = 'org.opencontainers.image.revision';
-
-// The build commit of a recorded tool version's tool image in registry (Registry). Fails when the tool image has none (pushed
-// before scripts/build.mjs set it): with no commit to tag, it would get no tool release; a revision bump builds it again with
-// one.
-export async function buildCommit({ tool, recorded, registry }) {
-  const commit = (await registry.manifest(recorded.tag)).annotations?.[BUILD_COMMIT];
-  if (!commit) {
-    const fix = `bump the revision of ${tool.name} ${recorded.version} in tools/${tool.name}/tool.json to build it again with one`;
-    throw new Error(`${recorded.tag}: its tool image has no build commit (${BUILD_COMMIT} annotation), so no tool release; ${fix}`);
-  }
-  return commit;
-}
-
-// The tool release of a recorded tool version, from its tool image in registry (Registry): layers, digest and build commit.
-export async function imageToolRelease({ tool, recorded, registry, repository }) {
-  const commit = await buildCommit({ tool, recorded, registry });
-  const layers = await registry.toolImageLayers(recorded.tag);
-  return toolRelease({ tool, recorded, layers, digest: await registry.digest(recorded.tag), image: registry.repository, repository, commit });
+// The tool release of a tool image this run pushed and recorded (pushed: scripts/build.mjs --record's { item, index, commit }),
+// from what the build wrote, never from the registry: its record item's layers, its image index digest and its build commit.
+// upstream: the upstream project link (the plan's).
+export function pushedToolRelease({ tool, pushed: { item, index, commit }, upstream, image, repository }) {
+  const { version, line, revision, tag } = item;
+  return toolRelease({ tool, recorded: { version, line, revision, tag, upstream }, layers: item.platforms, digest: index, image, repository, commit });
 }
 
 // The workflow steps: the infra-tools step, then for a tool-cache tool its setup-* step with the resolved version.

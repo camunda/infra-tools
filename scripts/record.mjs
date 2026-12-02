@@ -1,28 +1,23 @@
-// Usage: node record.mjs --image <registry>/<repository> [--out <dir>]
-// Reconciler record, once the run's builds are pushed: plans every tool again against upstream and the
-// published tags in --image, and records every published version the catalog lacks (lib/reconcile.mjs recordRun), failing on
-// one built with another install block (its tool definition at the build commit its tool image carries). Run on the latest
-// main once superseded.sh found its tool definitions unchanged since the run's commit: those its builds used. Writes
-// published/<tool>.json, and in <out> (default build/out/reconcile): unreleased.json, the tool versions that need a tool
-// release (publish.mjs), and commit.txt, the record commit message, empty when nothing changed.
+// Usage: node record.mjs [--pushed <dir>] [--records <dir>] [--out <dir>]
+// Reconciler record, once the run's builds are pushed: records what this run pushed, the files build.mjs --record wrote to
+// --pushed (one per tool image; default <out>/pushed, missing when nothing was pushed), in the records of the repository
+// (lib/reconcile.mjs recordRun). Reads no registry and holds no token: the commit job validates the record files, commits and
+// pushes them (PLAN.md M2). Run on the latest main once superseded.sh found its tool definitions unchanged since the run's
+// commit: those its builds used. Writes each changed record as <records>/published/<tool>.json (default: the repository), and
+// <out>/recorded.json, the tool images it recorded ([{ tool, item, index, commit }]), for the tool releases (publish.mjs).
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { commitMessage, recordRun } from './lib/reconcile.mjs';
-import { planEveryTool, reconcilerOptions } from './lib/reconcile-scripts.mjs';
-import { Registry } from './lib/registry.mjs';
-import { readToolDefinitionAt, writeCatalog } from './lib/repository.mjs';
+import { recordRun } from './lib/reconcile.mjs';
+import { reconcilerOptions } from './lib/reconcile-scripts.mjs';
+import { readJsonFiles, readRecord, readToolNames, ROOT, writeRecord } from './lib/repository.mjs';
 
-const values = reconcilerOptions('record.mjs');
+const values = reconcilerOptions('record.mjs', {}, [], { pushed: '<dir>', records: '<dir>' });
 
-const registry = new Registry(values.image);
-const { tools, catalogs, plans } = await planEveryTool(registry);
-const run = await recordRun({ tools, catalogs, plans, now: new Date().toISOString(), registry, readToolDefinitionAt });
-for (const tool of tools) {
-  const entries = run.catalogs[tool.name];
-  if (JSON.stringify(entries) !== JSON.stringify(catalogs[tool.name])) await writeCatalog(tool.name, entries);
-}
+const records = {};
+for (const name of await readToolNames()) records[name] = await readRecord(name);
+const pushed = await readJsonFiles(values.pushed ?? join(values.out, 'pushed'));
+const run = recordRun({ records, pushed });
+for (const [name, items] of Object.entries(run.records)) await writeRecord(name, items, values.records ?? ROOT);
 await mkdir(values.out, { recursive: true });
-await writeFile(join(values.out, 'unreleased.json'), `${JSON.stringify(run.unreleased, null, 2)}\n`);
-const message = commitMessage(run.changes);
-await writeFile(join(values.out, 'commit.txt'), message);
-console.log(message ? `recorded:\n${message}` : 'nothing to record');
+await writeFile(join(values.out, 'recorded.json'), `${JSON.stringify(run.recorded, null, 2)}\n`);
+console.log(run.recorded.length ? `recorded: ${run.recorded.map((r) => `${r.tool} ${r.item.version} (${r.item.tag})`).join(', ')}` : 'nothing to record');
