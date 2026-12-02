@@ -50,7 +50,7 @@ jobs:
 
     - name: Apply maintenance parameters to the Pull Request if applicable
       # yamllint disable-line rule:line-length
-      uses: camunda/infra-global-github-actions/teams/infra/configure-maintenance-pull-request@20cb58c9ce170db539d649284bae2c35440ababd # configure-maintenance-pull-request-1.0.2
+      uses: camunda/infra-global-github-actions/teams/infra/configure-maintenance-pull-request@9547751e1748d096c559639f012fd6c20315e8ab # configure-maintenance-pull-request-1.0.3
       with:
         github-token: ${{ steps.github-token.outputs.token }}
         slack-webhook-url: ${{ steps.secrets.outputs.SLACK_WEBHOOK_INFRA_ALERTS }}
