@@ -290,11 +290,14 @@ jobs:
         retention-days: 7
 
   # Checks, commits and pushes the records (PLAN.md M2): git, jq and bash only, no npm and no Node script of the repository; the
-  # records App token is minted only once the records passed the check.
+  # records App token is minted only once the records passed the check. The environment records (repository settings, outside
+  # this repository) deploys from main only, and from refactor-architecture during its test window: its OIDC token is the only
+  # one the records App's Vault role accepts.
   commit:
     name: Commit
     needs: record
     if: ${{ !cancelled() && needs.record.result == 'success' && needs.record.outputs.changed == 'true' }}
+    environment: records
     permissions:
       contents: read
       id-token: write # Vault OIDC/JWT auth
@@ -333,8 +336,10 @@ jobs:
         cat "${RUNNER_TEMP}/record-files"
 
     # The records App, installed on camunda/infra-tools only, with contents: write: it counts as a maintainer (PLAN.md M2).
-    # Placeholders: the App, its Vault secret and the Vault role bound to this repository, workflow and refs/heads/main are
-    # created outside this pull request.
+    # Its key is read with a Vault role of its own, VAULT_RECORDS_JWT_ROLE, not the shared VAULT_JWT_ROLE that pull_request
+    # workflows also use (maintenance.yml). Placeholders, created outside this pull request: the App, its Vault secret, and the
+    # role, bound to this repository, job_workflow_ref camunda/infra-tools/.github/workflows/reconcile.yml@refs/heads/main,
+    # environment records and non-pull_request events (plus the test branch during its test window).
     - name: Import Secrets
       id: vault-secrets
       if: steps.guard.outputs.superseded == 'false'
@@ -342,7 +347,7 @@ jobs:
       with:
         url: ${{ secrets.VAULT_ADDR }}
         method: jwt
-        role: ${{ secrets.VAULT_JWT_ROLE }}
+        role: ${{ secrets.VAULT_RECORDS_JWT_ROLE }}
         path: ${{ secrets.VAULT_JWT_PATH }}
         jwtGithubAudience: ${{ secrets.VAULT_JWT_AUDIENCE }}
         exportEnv: false # we rely on step outputs, no need for environment variables
