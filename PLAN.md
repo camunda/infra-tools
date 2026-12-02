@@ -64,7 +64,7 @@ Branch: `refactor-architecture`. This plan records the decisions taken while cha
 ### Reconciler (idempotent)
 
 1. Plan: upstream versions within the tool's lines, minus `removed`, minus the versions recorded in `published/<tool>.json`. No registry read. A platform upstream adds to a recorded version is the next revision (ADR 0011), from the recorded revision.
-2. Build: download the upstream artifact, verify its checksum and its signature when upstream has one, build and test the tool image; the upstream sha256 is an image annotation.
+2. Build: download the upstream artifact, verify its checksum and its signature when upstream has one, build and test the tool image; the upstream sha256 goes into the record item, not the image.
 3. Push the tag, overwriting it if it exists without a record. A new revision reuses the other platforms' manifests by the digests recorded in git.
 4. `record` job: write the records, upload them as an artifact.
 5. `commit` job: validate, commit with a conventional message (`feat(node): publish 26.14.0`), which feeds release-please, and push with the dedicated App. A failed commit is repaired by the next run, which rebuilds and overwrites the unrecorded tag.
@@ -201,7 +201,7 @@ Agents never write to `refactor-architecture` concurrently. Each builder works i
 
 | Workstream | Owns | Tests |
 | --- | --- | --- |
-| W1 Tools | `tools/jq`, `tools/node`, `build/` (`gpgv`, upstream sha256 annotation), removal of java, maven and gcloud | `install.sh` against fixtures: valid, tampered, bad signature |
+| W1 Tools | `tools/jq`, `tools/node`, `build/` (`gpgv`, upstream sha256 exported for the record), removal of java, maven and gcloud | `install.sh` against fixtures: valid, tampered, bad signature |
 | W2 Reconciler | Records, plan from git, `removed` list, `record` and `commit` jobs, overwrite of unrecorded tags, `reconcile.yml` | The plan sends no registry request; the commit validator rejects paths outside `published/`, invalid JSON, bad versions and symlinks |
 | W3 Release and signing | `tools.json`, index from the previous release + diff, verification, mirror copy, `scripts/sign.mjs` (built-in modules only), statement, assets, release order, Pages, `latest`, `release.yml` | Deterministic index digest (golden); merge with `removed`; a Node signature verified by the `openssl` CLI |
 | W4 Action | `action/setup.sh` (digest-only reads, hashing, signature verification, `latest`, layout from annotations, `min-release`, `keys/`), `action.yml`, `fake-registry.mjs` | Tamper tests (below) |
