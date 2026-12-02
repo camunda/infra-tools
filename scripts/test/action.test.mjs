@@ -492,6 +492,9 @@ test('an index with an unsafe folder, version or add-to-path fails, writing noth
     ['add-to-path', (i) => ({ ...i, addToPath: '../../bin' }), '"../../bin"'],
     ['version', (i) => ({ ...i, version: '3..10' }), '"3..10"'],
     ['arch-folder', (i) => ({ ...i, platforms: { ...i.platforms, 'linux/amd64': { ...i.platforms['linux/amd64'], archFolder: 'x64/../../..' } } }), '"x64/../../.."'],
+    // jq's $ alone would let a trailing newline through, into paths and GITHUB_PATH.
+    ['cache-folder', (i) => ({ ...i, cacheFolder: 'maven\n' }), '"maven\\n"'],
+    ['version', (i) => ({ ...i, version: '3.10.1\n' }), '"3.10.1\\n"'],
   ];
   for (const [field, change, value] of cases) {
     const unsafe = variant(`unsafe-${field}`, (t) => ({ ...t, maven: t.maven.map((i) => (i.version === '3.10.1' ? change(i) : i)) }));
