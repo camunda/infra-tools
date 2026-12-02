@@ -96,10 +96,10 @@ The logic lives in this repository's scripts, not in shared actions.
 
 | Tool | Checksum | Signature |
 | --- | --- | --- |
-| node | `SHASUMS256.txt` | `SHASUMS256.txt.asc`, nodejs release keys |
+| node | `SHASUMS256.txt` | `SHASUMS256.txt.sig` (detached), Node.js release keys pinned in `tools/node/keys/` |
 | java (Adoptium) | API `package.checksum` (sha256) | `.sig`, Adoptium GPG key (to verify) |
 | maven | `.sha512` (downloads.apache.org, older versions on archive.apache.org; Central has `.sha1` only) | `.asc` on Central, Apache KEYS; the builder image needs `gpgv` |
-| jq | `sha256sum.txt` (done) | to verify |
+| jq | `sha256sum.txt` | none with a key; keyless Sigstore provenance from 1.8.2 on, not checked yet |
 | gcloud | none known (to verify) | none known |
 
 Keys are pinned in the repository. A tool with neither checksum nor signature carries an accepted-risk note in its `tool.json`.
@@ -233,6 +233,8 @@ Agents never write to `refactor-architecture` concurrently. Each builder works i
 - Renovate: whether a regex manager can match selector lines inside the action step (`matchStringsStrategy: "recursive"`), and versioning per tool.
 - Immutable releases availability; storage of the dedicated App's key, readable only by `camunda/infra-tools` workflows.
 - One job per runner pod (ARC); read-only mirror pod identities.
+- The tool releases job creates tool tags with the job token (`contents: write`): the M3 tag ruleset must allow it, or the job moves to an App.
+- Node.js release keys pinned in `tools/node/keys/` expire (one on 2027-06-04): pin them again from `nodejs/release-keys` before, or builds signed with that key fail.
 - Billing of GitHub-hosted builds, arm64 included, once the repository is private; anything else relying on the repository being public.
 
 ## Out of scope
