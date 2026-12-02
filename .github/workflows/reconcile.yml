@@ -1,29 +1,31 @@
 ---
 name: Reconcile
 
-# Reconciler (ADR 0005): publishes every upstream version within the version lines of the tool definitions. Builds,
-# tests and pushes the missing tool images with the job token, creates their tool releases, and records them in one commit per
-# run, pushed to main by the Infra - Misc App, bypass actor of the main ruleset. Failures are tracked in failure issues
-# (ADR 0012): a version that fails to build or test is a tool failure, in the issue of its tool and major, which alerts
-# #infra-alerts when it opens or reopens, and leaves the run green; any other failed step (plan, push, record, the completeness
-# check) is a run failure, in the issue of its step, which alerts #infra-alerts once the step has kept failing for a day,
-# and fails the run, with guidance in its job summaries. Transient registry and GitHub API errors are retried inside the
-# scripts, call by call: a step fails only when its error persists.
+# Reconciler (ADR 0005): publishes every upstream version within the version lines of the tool definitions that its record
+# (published/<tool>.json) lacks; git, not the registry, says what is published (PLAN.md D2, D3). Builds, tests and pushes the
+# missing tool images with the job token, over a tag without a record; records them in one commit per run, and creates
+# their tool releases. The record is split (PLAN.md M2): the Record job writes the record files with npm and no write token,
+# the Commit job checks them with git and jq only, and commits and pushes them to main as the records App. Failures are
+# tracked in failure issues (ADR 0012): a version that fails to build or test is a tool failure, in the issue of its tool and
+# major, which alerts #infra-alerts when it opens or reopens, and leaves the run green; any other failed step (plan, push,
+# record, commit, the completeness check) is a run failure, in the issue of its step, which alerts #infra-alerts once the step
+# has kept failing for a day, and fails the run, with guidance in its job summaries. Transient registry and GitHub API errors
+# are retried inside the scripts, call by call: a step fails only when its error persists. A run is idempotent: run again on
+# the same records and upstream, it builds nothing; a tool image pushed without its record commit is built and pushed again.
 on:
   schedule:
   - cron: '0 */2 * * *' # every 2 hours
   push:
     branches:
     - main
-    # Record commits only change the catalog: they publish nothing new.
+    # Record commits only change the records: they publish nothing new.
     paths-ignore:
     - published/**
   workflow_dispatch:
 
 permissions: {}
 
-# One run at a time, never cancelled: a run plans against what the previous one published, and a tag is checked, then
-# written, so two runs must not push the same one.
+# One run at a time, never cancelled: a run plans against the records the previous one committed.
 concurrency:
   group: publish-tool-images
   cancel-in-progress: false
@@ -39,7 +41,6 @@ jobs:
     if: github.ref == 'refs/heads/main'
     permissions:
       contents: read
-      packages: read # read the published tags
     runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:
@@ -51,7 +52,8 @@ jobs:
       with:
         persist-credentials: false
 
-    # A rerun of an older run keeps its commit, so its tool definitions: it must not publish versions main dropped.
+    # A rerun of an older run keeps its commit, so its tool definitions: it must not publish versions main dropped. Takes the
+    # records of main's tip.
     - name: Check the run is not superseded
       id: guard
       run: scripts/superseded.sh
@@ -66,19 +68,19 @@ jobs:
 
     - name: Install dependencies
       if: steps.guard.outputs.superseded == 'false'
-      run: npm ci --prefix scripts
+      run: npm ci --ignore-scripts --prefix scripts
 
-    # Fails on an upstream or registry outage, and when a catalog version lost its tag. Versions that failed in earlier runs are
+    # From upstream and the records, never the registry; fails on an upstream outage. Versions that failed in earlier runs are
     # built again. The log is kept for the run failure report.
     - name: Plan the tool versions to publish
       id: plan
       if: steps.guard.outputs.superseded == 'false'
       env:
-        GITHUB_TOKEN: ${{ github.token }}
+        GITHUB_TOKEN: ${{ github.token }} # Renovate's GitHub datasources
       run: |
         set -o pipefail
         mkdir -p "${OUT}"
-        node scripts/plan.mjs --image "${IMAGE}" --out "${OUT}" 2>&1 | tee "${OUT}/plan.log"
+        node scripts/plan.mjs --out "${OUT}" 2>&1 | tee "${OUT}/plan.log"
         echo "builds=$(jq -c . "${OUT}/builds.json")" >>"${GITHUB_OUTPUT}"
 
     - name: Report the run failure
@@ -115,7 +117,8 @@ jobs:
       with:
         persist-credentials: false
 
-    # Again in each build: main may have moved since the plan, and a manual rerun of failed jobs skips the plan.
+    # Again in each build: main may have moved since the plan, and a manual rerun of failed jobs skips the plan. Takes the
+    # records of main's tip, which the push checks.
     - name: Check the run is not superseded
       id: guard
       run: scripts/superseded.sh
@@ -130,7 +133,7 @@ jobs:
 
     - name: Install dependencies
       if: steps.guard.outputs.superseded == 'false'
-      run: npm ci --prefix scripts
+      run: npm ci --ignore-scripts --prefix scripts
 
     - name: Set up QEMU
       if: steps.guard.outputs.superseded == 'false'
@@ -140,8 +143,9 @@ jobs:
       if: steps.guard.outputs.superseded == 'false'
       uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
-    # Never over an existing tag: published tool images never change. A failed build or test, a tool failure, leaves the job
-    # green: it goes to the Failure issues job, which tracks it in the failure issue of its tool and major, and to the job
+    # Never over a recorded tag: published tool images never change; over a tag without a record, its replaced digest
+    # logged. The record item of what was pushed goes to the Record job. A failed build or test, a tool failure, leaves the
+    # job green: it goes to the Failure issues job, which tracks it in the failure issue of its tool and major, and to the job
     # summary. A failed push fails the job: a run failure. The log is kept for the run failure report.
     - name: Build, test and push the tool image
       id: build
@@ -158,8 +162,19 @@ jobs:
         set -o pipefail
         mkdir -p "${OUT}"
         node scripts/build.mjs "${TOOL}" "${VERSION}" --revision "${REVISION}" --platforms "${PLATFORMS}" ${REUSE:+--reuse "${REUSE}"} \
-          --push "${IMAGE}" --failure "${OUT}/failures/${TAG}.json" 2>&1 | tee "${OUT}/push.log"
+          --push "${IMAGE}" --record "${OUT}/pushed/${TAG}.json" --failure "${OUT}/failures/${TAG}.json" 2>&1 | tee "${OUT}/push.log"
         if [[ -f "${OUT}/failures/${TAG}.json" ]]; then echo "failed=true" >>"${GITHUB_OUTPUT}"; fi
+        if [[ -f "${OUT}/pushed/${TAG}.json" ]]; then echo "pushed=true" >>"${GITHUB_OUTPUT}"; fi
+
+    - name: Upload the record item
+      if: steps.build.outputs.pushed == 'true'
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: pushed-${{ matrix.tag }}
+        path: ${{ env.OUT }}/pushed/${{ matrix.tag }}.json
+        if-no-files-found: error
+        overwrite: true # a manual rerun of the job replaces it
+        retention-days: 7
 
     - name: Upload the build failure
       if: steps.build.outputs.failed == 'true'
@@ -187,42 +202,27 @@ jobs:
         overwrite: true # a manual rerun of the job replaces it
         retention-days: 7
 
+  # Writes the records with npm and no write token (PLAN.md M2): the Commit job checks and commits them.
   record:
     name: Record
     needs:
     - plan
     - build
     # Also after failed builds: what was pushed is recorded, the rest is planned again by the next run.
-    if: always() && needs.plan.result == 'success'
+    if: always() && needs.plan.result == 'success' && needs.plan.outputs.builds != '[]'
     permissions:
       contents: read
-      packages: read # read the published tags and tool images
-      id-token: write # Vault OIDC/JWT auth
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    outputs:
+      changed: ${{ steps.record.outputs.changed }}
     steps:
-    - name: Generate a GitHub token
-      id: app-token
-      # yamllint disable-line rule:line-length
-      uses: camunda/infra-global-github-actions/generate-github-app-token-from-vault-secrets@405ecc95af077cd030bfe3249511e802fd9e4585 # generate-github-app-token-from-vault-secrets-1.3.1
-      with:
-        github-app-id-vault-key: GITHUB_APP_ID
-        github-app-id-vault-path: secret/data/products/infra/ci/team-infrastructure
-        github-app-private-key-vault-key: GITHUB_APP_PRIVATE_KEY
-        github-app-private-key-vault-path: secret/data/products/infra/ci/team-infrastructure
-        vault-auth-method: jwt
-        vault-auth-jwt-role: ${{ secrets.VAULT_JWT_ROLE }}
-        vault-auth-jwt-path: ${{ secrets.VAULT_JWT_PATH }}
-        vault-auth-jwt-audience: ${{ secrets.VAULT_JWT_AUDIENCE }}
-        vault-url: ${{ secrets.VAULT_ADDR }}
-
-    # The tip of main, which may have moved since the run started: the record commit goes on top of it.
+    # The tip of main, which may have moved since the run started: the records go on top of it.
     - name: Checkout main
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         ref: main
-        token: ${{ steps.app-token.outputs.token }}
-        persist-credentials: true # push the record commit as the Infra - Misc App
+        persist-credentials: false
 
     # What was pushed is recorded with the tool definitions the builds used, the tip's once this passes: a line, revision or
     # install change merged to main since the run started supersedes it, and the run on the tip records instead.
@@ -230,68 +230,46 @@ jobs:
       id: guard
       run: scripts/superseded.sh
 
+    # No dependency cache in a job whose output reaches main (zizmor cache-poisoning).
     - name: Set up Node.js
       if: steps.guard.outputs.superseded == 'false'
       uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       with:
         node-version-file: .tool-versions
-        cache: npm
-        cache-dependency-path: scripts/package-lock.json
+        package-manager-cache: false
 
     - name: Install dependencies
       if: steps.guard.outputs.superseded == 'false'
-      run: npm ci --prefix scripts
+      run: npm ci --ignore-scripts --prefix scripts
 
-    # Each step appends its log to the one the run failure report reads.
-    - name: Record the published tool versions
+    # None when no build pushed.
+    - name: Download the record items
       if: steps.guard.outputs.superseded == 'false'
-      env:
-        GITHUB_TOKEN: ${{ github.token }}
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        pattern: pushed-*
+        merge-multiple: true
+        path: ${{ env.OUT }}/pushed
+
+    - name: Record the pushed tool images
+      id: record
+      if: steps.guard.outputs.superseded == 'false'
       run: |
         set -o pipefail
         mkdir -p "${OUT}"
-        node scripts/record.mjs --image "${IMAGE}" --out "${OUT}" 2>&1 | tee -a "${OUT}/record.log"
+        node scripts/record.mjs --out "${OUT}" --records "${OUT}/records" 2>&1 | tee "${OUT}/record.log"
+        if [[ -d "${OUT}/records/published" ]]; then echo "changed=true" >>"${GITHUB_OUTPUT}"; fi
 
-    # Before the record commit: a run that fails here records the same versions next time.
-    - name: Create the tool releases
-      if: steps.guard.outputs.superseded == 'false'
-      env:
-        GITHUB_TOKEN: ${{ github.token }}
-        GH_TOKEN: ${{ steps.app-token.outputs.token }}
-        REPOSITORY: ${{ github.repository }}
-      run: |
-        set -o pipefail
-        node scripts/publish.mjs --image "${IMAGE}" --repository "${REPOSITORY}" --out "${OUT}" 2>&1 | tee -a "${OUT}/record.log"
-
-    - name: Push the record commit to main
-      if: steps.guard.outputs.superseded == 'false'
-      env:
-        GH_TOKEN: ${{ steps.app-token.outputs.token }}
-        APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
-      run: |
-        set -o pipefail
-        {
-          if [[ ! -s "${OUT}/commit.txt" ]]; then
-            echo "Nothing to record."
-            exit 0
-          fi
-          # Transient GitHub errors are retried, 2, 4 then 8 s apart (ADR 0012).
-          retry() {
-            local delay
-            for delay in 2 4 8; do
-              "$@" && return
-              echo "Failed, retried in ${delay} s: $*" >&2
-              sleep "${delay}"
-            done
-            "$@"
-          }
-          user_id="$(retry gh api "users/${APP_SLUG}%5Bbot%5D" --jq .id)"
-          git config user.name "${APP_SLUG}[bot]"
-          git config user.email "${user_id}+${APP_SLUG}[bot]@users.noreply.github.com"
-          git add published
-          git commit --file "${OUT}/commit.txt"
-          retry git push origin HEAD:main
-        } 2>&1 | tee -a "${OUT}/record.log"
+    # Holds published/<tool>.json, each changed record.
+    - name: Upload the records
+      if: steps.record.outputs.changed == 'true'
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: records
+        path: ${{ env.OUT }}/records/
+        if-no-files-found: error
+        overwrite: true # a manual rerun of the job replaces it
+        retention-days: 7
 
     - name: Report the run failure
       if: failure() && steps.guard.outputs.superseded == 'false'
@@ -307,17 +285,200 @@ jobs:
         overwrite: true # a manual rerun of the job replaces it
         retention-days: 7
 
+  # Checks, commits and pushes the records (PLAN.md M2): git, jq and bash only, no npm and no Node script of the repository; the
+  # records App token is minted only once the records passed the check.
+  commit:
+    name: Commit
+    needs: record
+    if: ${{ !cancelled() && needs.record.result == 'success' && needs.record.outputs.changed == 'true' }}
+    permissions:
+      contents: read
+      id-token: write # Vault OIDC/JWT auth
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      pushed: ${{ steps.commit.outputs.pushed }}
+      sha: ${{ steps.commit.outputs.sha }}
+    steps:
+    - name: Checkout main
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        ref: main
+        persist-credentials: false
+
+    # Main may have moved since the Record job: a run superseded since commits nothing, its pushes are built again.
+    - name: Check the run is not superseded
+      id: guard
+      run: scripts/superseded.sh
+
+    # Outside the checkout: untrusted until checked.
+    - name: Download the records
+      if: steps.guard.outputs.superseded == 'false'
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: records
+        path: ${{ runner.temp }}/records
+
+    # Only published/<tool>.json, regular files of contract version items, every recorded version kept. The log is kept for
+    # the run failure report, which the Failure issues job writes.
+    - name: Check the records
+      if: steps.guard.outputs.superseded == 'false'
+      run: |
+        set -o pipefail
+        { scripts/check-records.sh "${RUNNER_TEMP}/records" >"${RUNNER_TEMP}/record-files"; } 2>&1 | tee -a "${RUNNER_TEMP}/commit.log"
+        cat "${RUNNER_TEMP}/record-files"
+
+    # The records App, installed on camunda/infra-tools only, with contents: write: it counts as a maintainer (PLAN.md M2).
+    # Placeholders: the App, its Vault secret and the Vault role bound to this repository, workflow and refs/heads/main are
+    # created outside this pull request.
+    - name: Import Secrets
+      id: vault-secrets
+      if: steps.guard.outputs.superseded == 'false'
+      uses: hashicorp/vault-action@892a26828f195e65540a40b4768ae4571f51ebfc # v4.0.0
+      with:
+        url: ${{ secrets.VAULT_ADDR }}
+        method: jwt
+        role: ${{ secrets.VAULT_JWT_ROLE }}
+        path: ${{ secrets.VAULT_JWT_PATH }}
+        jwtGithubAudience: ${{ secrets.VAULT_JWT_AUDIENCE }}
+        exportEnv: false # we rely on step outputs, no need for environment variables
+        secrets: |
+          secret/data/products/infra/ci/infra-tools-records RECORDS_APP_ID;
+          secret/data/products/infra/ci/infra-tools-records RECORDS_APP_KEY;
+
+    # The record commit pushed by an App starts the Release workflow, which a job token's would not.
+    - name: Generate a GitHub token
+      id: app-token
+      if: steps.guard.outputs.superseded == 'false'
+      uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+      with:
+        app-id: ${{ steps.vault-secrets.outputs.RECORDS_APP_ID }}
+        private-key: ${{ steps.vault-secrets.outputs.RECORDS_APP_KEY }}
+        permission-contents: write # push the record commit to main
+
+    # One conventional entry per version (feat(node): publish 26.14.0), which release-please reads. Transient GitHub errors are
+    # retried, 2, 4 then 8 s apart (ADR 0012).
+    - name: Commit and push the records
+      id: commit
+      if: steps.guard.outputs.superseded == 'false'
+      env:
+        GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
+      run: |
+        set -o pipefail
+        {
+          retry() {
+            local delay
+            for delay in 2 4 8; do
+              "$@" && return
+              echo "Failed, retried in ${delay} s: $*" >&2
+              sleep "${delay}"
+            done
+            "$@"
+          }
+          mapfile -t files <"${RUNNER_TEMP}/record-files"
+          mkdir -p published
+          for path in "${files[@]}"; do cp "${RUNNER_TEMP}/records/${path}" "${path}"; done
+          message="$(scripts/record-message.sh "${files[@]}")"
+          if [[ -z "${message}" ]]; then
+            echo "Nothing to record."
+            exit 0
+          fi
+          user_id="$(retry gh api "users/${APP_SLUG}%5Bbot%5D" --jq .id)"
+          git config user.name "${APP_SLUG}[bot]"
+          git config user.email "${user_id}+${APP_SLUG}[bot]@users.noreply.github.com"
+          git add -- "${files[@]}"
+          git commit --file - <<<"${message}"
+          gh auth setup-git
+          retry git push origin HEAD:main
+          echo "pushed=true" >>"${GITHUB_OUTPUT}"
+          echo "sha=$(git rev-parse HEAD)" >>"${GITHUB_OUTPUT}"
+        } 2>&1 | tee -a "${RUNNER_TEMP}/commit.log"
+
+    - name: Upload the commit log
+      if: failure() && steps.guard.outputs.superseded == 'false'
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: log-commit
+        path: ${{ runner.temp }}/commit.log
+        if-no-files-found: ignore
+        overwrite: true # a manual rerun of the job replaces it
+        retention-days: 7
+
+  # After the record commit only: a tool release documents a recorded tool image, which never changes. A rerun of this job
+  # creates the missing ones.
+  tool-releases:
+    name: Tool releases
+    needs:
+    - plan
+    - commit
+    if: ${{ !cancelled() && needs.commit.outputs.pushed == 'true' }}
+    permissions:
+      contents: write # create the tool releases and their tags
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+    - name: Checkout the record commit
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        ref: ${{ needs.commit.outputs.sha }}
+        persist-credentials: false
+
+    # No dependency cache in a job holding a write token (zizmor cache-poisoning).
+    - name: Set up Node.js
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version-file: .tool-versions
+        package-manager-cache: false
+
+    - name: Install dependencies
+      run: npm ci --ignore-scripts --prefix scripts
+
+    - name: Download the record items
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        pattern: pushed-*
+        merge-multiple: true
+        path: ${{ env.OUT }}/pushed
+
+    # Tagged on the run's commit, which the tool images were built from; with the upstream project link of the run's plan.
+    - name: Create the tool releases
+      env:
+        GH_TOKEN: ${{ github.token }}
+        REPOSITORY: ${{ github.repository }}
+        BUILDS: ${{ needs.plan.outputs.builds }}
+      run: |
+        set -o pipefail
+        mkdir -p "${OUT}"
+        jq . <<<"${BUILDS}" >"${OUT}/builds.json"
+        node scripts/publish.mjs --image "${IMAGE}" --repository "${REPOSITORY}" --out "${OUT}" 2>&1 | tee "${OUT}/tool-releases.log"
+
+    - name: Report the run failure
+      if: failure()
+      run: node scripts/run-failure.mjs reconcile record --subject "tool releases" --log "${OUT}/tool-releases.log" --out "${OUT}/reports/reconcile-record-tool-releases.json"
+
+    - name: Upload the run failure
+      if: failure()
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: report-record-tool-releases
+        path: ${{ env.OUT }}/reports/reconcile-record-tool-releases.json
+        if-no-files-found: error
+        overwrite: true # a manual rerun of the job replaces it
+        retention-days: 7
+
   failure-issues:
     name: Failure issues
     needs:
     - plan
     - build
     - record
+    - commit
+    - tool-releases
     # Also after failed jobs, whose run failures it tracks; never on a cancelled run, nor on another branch, which plans nothing.
     if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
     permissions:
       contents: read
-      packages: read # read the published tags
       issues: write # open, update and close the failure issues
       id-token: write # Vault OIDC/JWT auth
     runs-on: ubuntu-latest
@@ -328,7 +489,8 @@ jobs:
       with:
         persist-credentials: false
 
-    # A superseded run's failures were met with tool definitions main no longer has: the run on the tip tracks its own.
+    # A superseded run's failures were met with tool definitions main no longer has: the run on the tip tracks its own. Takes
+    # the records of main's tip, with this run's record commit.
     - name: Check the run is not superseded
       id: guard
       run: scripts/superseded.sh
@@ -343,7 +505,7 @@ jobs:
 
     - name: Install dependencies
       if: steps.guard.outputs.superseded == 'false'
-      run: npm ci --prefix scripts
+      run: npm ci --ignore-scripts --prefix scripts
 
     # None when every build passed.
     - name: Download the tool failures
@@ -363,20 +525,38 @@ jobs:
         merge-multiple: true
         path: ${{ env.OUT }}/reports
 
-    # Once the run's builds are recorded, against the run's plan: writes the tool failure reports, a push report for each build
-    # job that failed without one (a timeout), and the failure issue keys it checked, then fails when a version the run built is
-    # neither published nor failed.
-    - name: Check that every version built is published or failed
+    # The records the run wrote, recorded even when their commit failed: the commit run failure tracks that. None when the run
+    # recorded nothing.
+    - name: Download the run's records
+      if: steps.guard.outputs.superseded == 'false'
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        pattern: records
+        merge-multiple: true
+        path: ${{ env.OUT }}/records
+
+    # None unless the Commit job failed.
+    - name: Download the commit log
+      if: steps.guard.outputs.superseded == 'false'
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        pattern: log-commit
+        merge-multiple: true
+        path: ${{ env.OUT }}/logs
+
+    # Once the run's builds are recorded, against the run's plan, its records and failures: writes the tool failure reports,
+    # a push report for each build job that failed without one (a timeout), and the failure issue keys it checked, then fails
+    # when a version the run built is neither recorded nor failed.
+    - name: Check that every version built is recorded or failed
       id: check
       if: steps.guard.outputs.superseded == 'false' && needs.plan.result == 'success'
       env:
-        GITHUB_TOKEN: ${{ github.token }}
         BUILDS: ${{ needs.plan.outputs.builds }}
       run: |
         set -o pipefail
         mkdir -p "${OUT}"
         jq . <<<"${BUILDS}" >"${OUT}/builds.json"
-        node scripts/plan.mjs --image "${IMAGE}" --check --failures "${OUT}/failures" --out "${OUT}" 2>&1 | tee "${OUT}/completeness.log"
+        node scripts/plan.mjs --check --failures "${OUT}/failures" --records "${OUT}/records" --out "${OUT}" 2>&1 | tee "${OUT}/completeness.log"
 
     - name: Report the completeness failure
       if: failure() && steps.check.outcome == 'failure'
@@ -396,9 +576,11 @@ jobs:
         secrets: |
           secret/data/products/infra/ci/infra-core SLACK_WEBHOOK_INFRA_ALERTS;
 
-    # A failed or cancelled (timed out) plan or record job without its report gets one without a log; build jobs get theirs from
-    # the check. The open failure issue of a step that ran and passed closes, its report from an earlier attempt of the run, left
-    # before a manual rerun of the job passed, dropped; so do those of the tool failure keys the check found resolved.
+    # A step skipped with nothing to do passed: no build planned, no record written or changed. The record step covers the
+    # Record and Tool releases jobs. A failed or cancelled (timed out) plan, record or commit job without its report gets one,
+    # the commit job's from its log (it runs no Node script). The open failure issue of a step that passed closes, its report
+    # from an earlier attempt of the run, left before a manual rerun of the job passed, dropped; so do those of the tool
+    # failure keys the check found resolved.
     - name: Open, update and close the failure issues
       if: ${{ !cancelled() && steps.guard.outputs.superseded == 'false' }}
       env:
@@ -409,17 +591,27 @@ jobs:
         PLAN: ${{ needs.plan.result }}
         PUSH: ${{ needs.build.result }}
         RECORD: ${{ needs.record.result }}
+        COMMIT: ${{ needs.commit.result }}
+        TOOL_RELEASES: ${{ needs.tool-releases.result }}
         COMPLETENESS: ${{ steps.check.outcome }}
       run: |
+        declare -A result=([plan]="${PLAN}" [push]="${PUSH}" [record]="${RECORD}" [commit]="${COMMIT}" [completeness]="${COMPLETENESS}")
+        if [[ "${PLAN}" == success ]]; then
+          if [[ "${PUSH}" == skipped ]]; then result[push]=success; fi
+          if [[ "${RECORD}" == skipped ]]; then result[record]=success; fi
+          if [[ "${COMMIT}" == skipped && "${result[record]}" == success ]]; then result[commit]=success; fi
+        fi
+        if [[ "${TOOL_RELEASES}" =~ ^(failure|cancelled)$ ]]; then result[record]="${TOOL_RELEASES}"; fi
         resolve=()
-        for step in plan push record completeness; do
-          var="${step^^}"
-          result="${!var}"
-          if [[ "${result}" == success || ( "${step}" == push && "${result}" == skipped && "${PLAN}" == success ) ]]; then
+        for step in plan push record commit completeness; do
+          if [[ "${result[${step}]}" == success ]]; then
             resolve+=(--resolve "reconcile/${step}")
             rm -f "${OUT}/reports/reconcile-${step}".json "${OUT}/reports/reconcile-${step}"-*.json
-          elif [[ "${step}" =~ ^(plan|record)$ && "${result}" =~ ^(failure|cancelled)$ && ! -f "${OUT}/reports/reconcile-${step}.json" ]]; then
-            node scripts/run-failure.mjs reconcile "${step}" --out "${OUT}/reports/reconcile-${step}.json"
+          elif [[ "${step}" =~ ^(plan|record|commit)$ && "${result[${step}]}" =~ ^(failure|cancelled)$ ]] &&
+            ! compgen -G "${OUT}/reports/reconcile-${step}*.json" >/dev/null; then
+            log=()
+            if [[ "${step}" == commit && -f "${OUT}/logs/commit.log" ]]; then log=(--log "${OUT}/logs/commit.log"); fi
+            node scripts/run-failure.mjs reconcile "${step}" "${log[@]}" --out "${OUT}/reports/reconcile-${step}.json"
           fi
         done
         if [[ -f "${OUT}/resolve.txt" ]]; then
@@ -435,6 +627,8 @@ jobs:
     - plan
     - build
     - record
+    - commit
+    - tool-releases
     - failure-issues
     runs-on: ubuntu-latest
     timeout-minutes: 5
