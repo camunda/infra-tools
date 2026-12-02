@@ -1,0 +1,83 @@
+{
+  "type": "infra-tools-tools/v1",
+  "release": "2.1.0",
+  "tools": {
+    "jq": [
+      {
+        "version": "1.8.1",
+        "line": "1",
+        "folderVersion": "1.8.1",
+        "revision": 1,
+        "tag": "jq-1.8.1-r1",
+        "cacheFolder": "jq",
+        "addToPath": "bin",
+        "platforms": {
+          "linux/amd64": {
+            "archFolder": "x64",
+            "manifest": "sha256:c168fe890dac79e7cbbc7b45fc0cc3e3e973a1bb55427b6fa07236a88c24dbc0",
+            "digest": "sha256:62b2df0486556e0df03661e9babc652b2c42d759a1e8655d73c831eb3e315a4f",
+            "size": 1000,
+            "mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+            "upstream": "sha256:ac2ca928c92e31be7ad7ff3a6e431e127282e928776019461e84ea728a9bdfea"
+          },
+          "linux/arm64": {
+            "archFolder": "arm64",
+            "manifest": "sha256:2e2481640be4916e33d074ae13d8e87c160f09a50dfea27c58fe4d4df7ab187f",
+            "digest": "sha256:266d2f3fd7cbf308ad62c958a03cdc4453fe7027847f7eac4ed22300e8b75768",
+            "size": 1000,
+            "mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+            "upstream": "sha256:fe23af968cd9858027d8410c883e6476b8a629a286c23d4e27bee94ea269f680"
+          }
+        }
+      }
+    ],
+    "node": [
+      {
+        "version": "26.13.1",
+        "line": "26",
+        "folderVersion": "26.13.1",
+        "revision": 2,
+        "tag": "node-26.13.1-r2",
+        "cacheFolder": "node",
+        "addToPath": null,
+        "platforms": {
+          "linux/amd64": {
+            "archFolder": "x64",
+            "manifest": "sha256:27905a72599eb05097f7ae8367f9d7783cb07d4fa739d10aee36a235c193aca2",
+            "digest": "sha256:e7c5eea735d3d19ec7a6505af1804353a21cbb98df9b572b5722b4a2e9834bc6",
+            "size": 1000,
+            "mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+            "upstream": "sha256:79d8f20705f9d1db926b0e12dc0c3a4e299d4084c74e0ceea58bee1eb0f41dcc"
+          },
+          "linux/arm64": {
+            "archFolder": "arm64",
+            "manifest": "sha256:df7a12f6c10207e1deda5cf5f14839a3cdb19e755c5dcd0bc69db2ebbbc9da4c",
+            "digest": "sha256:0e7d099e483c66d741e107b7070e7590d6bf28860f61d1fad5d9da1f22a9cd82",
+            "size": 1000,
+            "mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+            "upstream": "sha256:edb7aaa22d523f3b9e07270645bc91f26442715979b2183720bf2856443dc5d2"
+          }
+        }
+      },
+      {
+        "version": "26.14.0",
+        "line": "26",
+        "folderVersion": "26.14.0",
+        "revision": 1,
+        "tag": "node-26.14.0-r1",
+        "cacheFolder": "node",
+        "addToPath": null,
+        "platforms": {
+          "linux/amd64": {
+            "archFolder": "x64",
+            "manifest": "sha256:659888c4bffd960f470a7233c8d78660c953657a4bc8d44ef5a23bb3972b6a55",
+            "digest": "sha256:a76e463e2c377934852c81172b5d12bc2e778296dfee2d841e1c583a9e357f91",
+            "size": 1000,
+            "mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+            "upstream": "sha256:b07426b57b210dc4c397d55c27ca06c78986392ae634bc005224b386ea9df568"
+          }
+        }
+      }
+    ]
+  }
+}

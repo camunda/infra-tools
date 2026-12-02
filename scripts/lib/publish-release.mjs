@@ -1,41 +1,43 @@
-// Publishes the release (ADR 0013): the one draft X.Y.Z release-please created, without its tag, published by
-// steps that each check their own end state and do nothing once it is reached, so a run repeated after any failure completes
-// it. A failed step stops the release, which stays a draft, and is reported for its failure issue (ADR 0012).
+// The release jobs of release.yml that run with npm (PLAN.md "Release (resumable)"): prepare, attach and publish. Each runs steps
+// that each check their own end state and do nothing once it is reached, so rerunning the workflow resumes a release (D8). A failed
+// step stops its job and is reported for its failure issue (ADR 0012). The sign job between prepare and attach is scripts/sign.mjs,
+// without npm (M1).
+// Common arguments: registry, the Registry of ghcr.io, the source registry; mirrors, [{ name, registry }], or { name, error } for a
+// mirror that cannot be reached (its login failed), whose step fails with error; repository, owner/name; github, the lib/github.mjs
+// GitHub of the repository, with a token that lists drafts; git, the lib/git.mjs repository, a full clone. Each job returns the
+// failure reports of the steps that failed ({ key, context, state, errors }, as scripts/failure-issues.mjs takes them) and the
+// failure issue scopes the steps that passed resolve.
+import { indexOf } from './contract.mjs';
 import { duration } from './log.mjs';
-import { mirrorIndex } from './mirror.mjs';
-import { publishReleaseIndex } from './publish-index.mjs';
+import { copyToolImage } from './mirror.mjs';
+import { moveTag, pushIndex, pushSignature, readSignature, verifyEntries } from './publish-index.mjs';
 import { releaseFailureReport } from './release-failures.mjs';
-import { draftRelease, releaseBody, releaseNotes, toolsJson } from './release.mjs';
-import { parseToolDefinition } from './tool-definition.mjs';
+import {
+  buildReleaseTools,
+  ENVELOPE_ASSET,
+  keyringAt,
+  newEntries,
+  PAGES_MARKER,
+  pagesFiles,
+  previousRelease,
+  releaseAssets,
+  releaseBody,
+  releaseInProgress,
+  releaseNotesOf,
+  TOOLS_ASSET,
+  verifyReleaseAssets,
+} from './release.mjs';
 
-// Runs the release steps, in order:
-// - drafts: the releases listed, and the draft to publish (lib/release.mjs draftRelease), nothing more to do without one;
-// - index: its X.Y.Z-tools index pushed to registry, built from the tool definitions and the catalog at the draft's target;
-// - mirror.<name>: the index copied to each mirror, digests checked;
-// - notes: the Added / Replaced / Retired tables in its notes, and tools.json attached;
-// - undraft: the draft published as the latest release, which creates its tag.
-// registry: the Registry of the tool images and the indexes (ghcr.io). mirrors: [{ name, registry }], or { name, error } for a
-// mirror that cannot be reached (its login failed), whose step fails with error. repository: the GitHub repository (owner/name).
-// github: the GitHub API of the repository:
-// - listReleases(): its releases;
-// - toolNames(ref): the folders of tools/ at ref;
-// - file(path, ref): the parsed JSON file at ref, or null;
-// - updateRelease(id, fields): the release with fields changed;
-// - toolsJson(release): the content of its uploaded tools.json, or null;
-// - uploadToolsJson(release, content): tools.json attached to the release, replacing any other.
-// onStep(step, release, failures): called before each step starts, with the failure reports so far, so a step that never
-// finishes (its timeout) can still be reported. log: called with each line of the run: the lines of a step in a collapsed group
-// of the job log, then its outcome and duration (`mirror.ecr: 1.3.0-tools copied in 2m 21s`).
-// Returns the draft's version (release, null without one), the failure reports of the steps that failed ({ key, context,
-// state, errors }, as scripts/failure-issues.mjs takes them), and the failure issue scopes the steps that passed resolve
-// (release without a draft, else release/<step>).
-export async function publishRelease({ registry, mirrors = [], repository, github, onStep = async () => {}, log = () => {} }) {
+// Runs the steps of a job: step(name, release, action) runs action, whose result describes its outcome ('done' by default), and
+// returns whether it passed. onStep(step, release, failures): called before each step starts, with the failure reports so far, so a
+// step that never finishes (its timeout) can still be reported. log: called with each line of the run: the lines of a step in a
+// collapsed group of the job log, then its outcome and duration (`mirror.ecr: 2 of 2 new tool images copied, … in 2m 21s`). failAt: the step
+// that fails once its work is done, the resume test's hook (R3, release.yml fail-at): its rerun finds its end state reached.
+export function stepRunner({ onStep = async () => {}, log = () => {}, failAt } = {}) {
   const failures = [];
   const resolve = [];
-  // Runs one step, whose action returns its outcome when it is more than done: true once it passed, false when it failed and
-  // is reported.
-  const step = async (name, version, action) => {
-    await onStep(name, version, [...failures]);
+  const step = async (name, release, action) => {
+    await onStep(name, release, [...failures]);
     const start = Date.now();
     log(`::group::${name}`);
     const outcome = (text) => {
@@ -43,69 +45,187 @@ export async function publishRelease({ registry, mirrors = [], repository, githu
       log(`${name}: ${text} in ${duration(Date.now() - start)}`);
     };
     try {
-      outcome((await action()) ?? 'done');
+      const text = (await action()) ?? 'done';
+      if (failAt === name) throw new Error(`${name}: failure injected once its work is done (fail-at)`);
+      outcome(text);
     } catch (err) {
       outcome('failed');
-      failures.push(releaseFailureReport({ step: name, release: version, error: err.message }));
+      failures.push(releaseFailureReport({ step: name, release, error: err.message }));
       return false;
     }
     resolve.push(`release/${name}`);
     return true;
   };
+  return { step, failures, resolve, log };
+}
 
-  let draft;
+// The steps before the publication: once a release is published, none is left to do.
+const PRE_PUBLISH = (mirrors) => ['index', ...mirrors.map((m) => `mirror.${m.name}`), 'sign', 'notes', 'smoke', 'undraft'];
+
+// The prepare job:
+// - drafts: the release in progress (lib/release.mjs releaseInProgress); without a draft, nothing more to do before the publication;
+// - index: its tools.json built from git and the previous release (D7), its new tool images checked on registry against their
+//   records, and its X.Y.Z-tools index pushed to registry;
+// - mirror.<name>: its new tool images and its index copied to each mirror, same digests.
+// Nothing reads the index before it is signed and published, so the order of the registries does not matter; the sign job runs
+// once every registry holds it. Returns the release in progress (release: X.Y.Z, null without one; draft: whether it is a draft)
+// and, for a draft, its target commit, tools.json and index digest.
+export async function prepareRelease({ registry, mirrors = [], repository, github, git, ...hooks }) {
+  const { step, failures, resolve, log } = stepRunner(hooks);
+  const result = (fields) => ({ release: null, draft: false, ...fields, failures, resolve });
+  let releases;
+  let current;
   const drafts = async () => {
-    draft = draftRelease(await github.listReleases(), repository);
+    releases = await github.releases();
+    current = releaseInProgress(releases, repository);
+    if (!current) return 'no release yet';
+    return current.draft ? `draft ${current.version} at ${current.ref}` : `no draft; ${current.version} published`;
   };
-  if (!(await step('drafts', undefined, drafts))) return { release: null, failures, resolve };
-  if (!draft) return { release: null, failures, resolve: ['release'] };
-  const version = draft.tag_name;
-  const result = (release) => ({ release, failures, resolve });
-  // A draft keeps its tag name and target only through updates that send them.
-  const keep = { tag_name: version, target_commitish: draft.target_commitish };
+  if (!(await step('drafts', undefined, drafts))) return result({});
+  if (!current?.draft) {
+    resolve.push(...PRE_PUBLISH(mirrors).map((s) => `release/${s}`));
+    return result({ release: current?.version ?? null });
+  }
+  const { version, ref: target } = current;
+  let built;
+  let entries;
+  const fields = () => ({ release: version, draft: true, target, tools: built?.tools ?? null, index: built ? indexOf(built.tools).digest : null });
 
-  const tag = `${version}-tools`;
-  let index;
-  const push = async () => {
-    index = await pushIndex(draft, { registry, github });
-    return index.pushed ? `${tag} pushed` : 'nothing to do';
+  const index = async () => {
+    built = await buildReleaseTools(github, git, releases, current);
+    entries = newEntries(built.previous?.tools, built.tools);
+    log(`${Object.values(built.tools.tools).flat().length} tool versions, ${entries.length} new since ${built.previous?.version ?? 'none (first signed release)'}`);
+    await verifyEntries(registry, entries);
+    log(`${entries.length} new tool images verified on ${registry.repository}`);
+    const { digest, pushed } = await pushIndex(registry, built.tools, { log });
+    return `${version}-tools ${pushed ? 'pushed' : 'present'} (${digest})`;
   };
-  if (!(await step('index', version, push))) return result(version);
+  if (!(await step('index', version, index))) return result(fields());
 
   // Every mirror is tried, so each failing one is reported.
-  let mirrored = true;
   for (const mirror of mirrors) {
     const copy = async () => {
       if (mirror.error) throw new Error(mirror.error);
-      return (await mirrorIndex(registry, mirror.registry, tag, { log })) ? `${tag} copied` : 'nothing to do';
+      let copied = 0;
+      for (const { tool, item } of entries) if (await copyToolImage(registry, mirror.registry, tool, item, { log })) copied++;
+      const { pushed } = await pushIndex(mirror.registry, built.tools, { source: registry, log });
+      return `${copied} of ${entries.length} new tool images copied, ${version}-tools ${pushed ? 'pushed' : 'present'}`;
     };
-    mirrored = (await step(`mirror.${mirror.name}`, version, copy)) && mirrored;
+    await step(`mirror.${mirror.name}`, version, copy);
   }
-  if (!mirrored) return result(version);
-
-  const notes = async () => {
-    const body = releaseBody(draft.body, releaseNotes({ version, previousVersion: index.previousVersion, repository, before: index.before, after: index.entries }));
-    if (body !== draft.body) await github.updateRelease(draft.id, { ...keep, body });
-    const content = `${JSON.stringify(toolsJson({ version, image: registry.repository, entries: index.entries }), null, 2)}\n`;
-    if ((await github.toolsJson(draft)) !== content) await github.uploadToolsJson(draft, content);
-  };
-  if (!(await step('notes', version, notes))) return result(version);
-
-  const undraft = async () => {
-    await github.updateRelease(draft.id, { ...keep, draft: false, make_latest: 'true' });
-  };
-  await step('undraft', version, undraft);
-  return result(version);
+  return result(fields());
 }
 
-// The index of the draft, from the tool definitions and the catalog at its target commit (main may have moved since).
-async function pushIndex(draft, { registry, github }) {
-  const ref = draft.target_commitish;
-  const tools = [];
-  const catalogs = {};
-  for (const name of await github.toolNames(ref)) {
-    tools.push(parseToolDefinition(name, await github.file(`tools/${name}/tool.json`, ref)));
-    catalogs[name] = (await github.file(`published/${name}.json`, ref)) ?? [];
-  }
-  return publishReleaseIndex(registry, draft.tag_name, { tools, catalogs });
+// The attach job, once the sign job signed the draft version: signed, its output ({ tools, envelope }, the bytes of tools.json and
+// of the envelope).
+// - drafts: the draft version, still a draft;
+// - sign: the signature artifact pushed to every mirror and registry; one registry already holds, valid for this index, stays: a
+//   rerun signs again, with another issued time;
+// - notes: tools.json and the envelope attached to the draft, and its notes written.
+export async function attachRelease({ registry, mirrors = [], repository, github, git, version, signed, ...hooks }) {
+  const { step, failures, resolve, log } = stepRunner(hooks);
+  const result = () => ({ release: version, failures, resolve });
+  let releases;
+  let draft;
+  const drafts = async () => {
+    releases = await github.releases();
+    draft = releaseInProgress(releases, repository);
+    if (!draft?.draft || draft.version !== version) throw new Error(`no draft release ${version} to attach the signature to (in progress: ${draft ? `${draft.draft ? 'draft' : 'published'} ${draft.version}` : 'none'})`);
+    return `draft ${version} at ${draft.ref}`;
+  };
+  if (!(await step('drafts', version, drafts))) return result();
+
+  let tools;
+  let envelope = signed.envelope;
+  const signature = async () => {
+    const keyring = keyringAt(git, draft.ref);
+    let statement;
+    ({ tools, statement } = verifyReleaseAssets(version, signed, keyring));
+    const pushed = await readSignature(registry, statement.index);
+    if (pushed && !pushed.equals(signed.envelope)) {
+      try {
+        verifyReleaseAssets(version, { tools: signed.tools, envelope: pushed }, keyring);
+        envelope = pushed;
+        log(`${registry.repository} holds a valid signature of ${statement.index} already: kept`);
+      } catch (err) {
+        log(`replacing the signature artifact on ${registry.repository}: ${err.message}`);
+      }
+    }
+    const written = [];
+    for (const { name, registry: target, error } of [...mirrors, { name: 'ghcr.io', registry }]) {
+      if (error) throw new Error(error);
+      if (await pushSignature(target, statement.index, envelope)) written.push(name);
+    }
+    return written.length ? `pushed to ${written.join(', ')}` : 'nothing to do';
+  };
+  if (!(await step('sign', version, signature))) return result();
+
+  const notes = async () => {
+    const before = previousRelease(releases, version);
+    const previous = before && (await releaseAssets(github, git, before, git.commit(`refs/tags/${before.tag_name}`))).tools;
+    const body = releaseBody(draft.release.body, releaseNotesOf({ repository, tools, previous }));
+    const written = [];
+    if (body !== draft.release.body) {
+      await github.updateRelease(draft.release, { body });
+      written.push('notes');
+    }
+    if (await github.attach(draft.release, TOOLS_ASSET, signed.tools)) written.push(TOOLS_ASSET);
+    if (await github.attach(draft.release, ENVELOPE_ASSET, envelope)) written.push(ENVELOPE_ASSET);
+    return written.length ? `${written.join(', ')} written` : 'nothing to do';
+  };
+  await step('notes', version, notes);
+  return result();
+}
+
+// The publish job, once the smoke test passed: expected, the release in progress the prepare job found ({ version, draft }; version
+// null without one).
+// - drafts: the release in progress, still the expected one;
+// - undraft: its assets verified, then the draft published as the latest release, which creates its tag;
+// - latest: latest moved to its index on every mirror, then on registry;
+// - pages: the Renovate files of the Pages site (lib/release.mjs pagesFiles), returned as pages unless the site serves this
+//   release's already. deployed(name): the content of a file of the deployed site, null when it has none.
+export async function publishRelease({ registry, mirrors = [], repository, github, git, expected, deployed = async () => null, ...hooks }) {
+  const { step, failures, resolve } = stepRunner(hooks);
+  const version = expected.version || null;
+  const result = (pages = null) => ({ release: version, pages, failures, resolve });
+  let current;
+  const drafts = async () => {
+    current = releaseInProgress(await github.releases(), repository);
+    if (current?.version !== (version ?? undefined) || (current && current.draft !== expected.draft)) {
+      const found = (r) => (r?.version ? `${r.draft ? 'draft' : 'published'} ${r.version}` : 'none');
+      throw new Error(`the release in progress changed since the prepare job: ${found(current)}, expected ${found({ ...expected, version })}`);
+    }
+    return current ? `${current.draft ? 'draft' : 'published'} ${version}` : 'no release yet';
+  };
+  if (!(await step('drafts', version ?? undefined, drafts))) return result();
+  if (!current) return result();
+
+  let assets;
+  const publish = async () => {
+    assets = await releaseAssets(github, git, current.release, current.ref);
+    if (!current.draft) return 'nothing to do';
+    await github.updateRelease(current.release, { draft: false, make_latest: 'true' });
+    return `${version} published, signed by ${assets.keyIds.join(', ')}`;
+  };
+  if (!(await step('undraft', version, publish))) return result();
+
+  const latest = async () => {
+    const moved = [];
+    for (const { name, registry: target, error } of [...mirrors, { name: 'ghcr.io', registry }]) {
+      if (error) throw new Error(error);
+      if (await moveTag(target, 'latest', assets.statement.index)) moved.push(name);
+    }
+    return moved.length ? `latest moved to ${version}-tools on ${moved.join(', ')}` : 'nothing to do';
+  };
+  if (!(await step('latest', version, latest))) return result();
+
+  let pages = null;
+  const site = async () => {
+    const files = pagesFiles(git, current.ref, assets.tools);
+    if ((await deployed(PAGES_MARKER)) === files[PAGES_MARKER]) return 'nothing to do';
+    pages = files;
+    return `${Object.keys(files).length - 1} Renovate files to deploy`;
+  };
+  await step('pages', version, site);
+  return result(pages);
 }
