@@ -37,8 +37,9 @@ _Avoid_: line image, series, track, range
 **Revision**:
 The rebuild number of one tool version; a new revision replaces the published tool image of that version, because the build changed or a platform was added.
 
-**Retired version**:
-A tool version left out of the next release's index; older releases keep it.
+**Removed version**:
+A tool version its tool definition lists as removed: it is never built and leaves the next release's index; older releases keep it.
+_Avoid_: retired version, ignored version
 
 ### Publication
 
@@ -55,7 +56,7 @@ The scheduled process that publishes every upstream version within a tool's vers
 _Avoid_: publisher, Renovate bot
 
 **Tool failure**:
-A tool version that fails to build or test; the reconciler retries it on every run until it builds or its version line no longer publishes it.
+A tool version that fails to build or test; the reconciler retries it on every run until it builds or is removed.
 _Avoid_: build failure, broken version
 
 **Run failure**:
@@ -70,24 +71,44 @@ _Avoid_: fix PR, alert, incident
 The Slack line in `#infra-alerts` that calls a person to a failure issue: as soon as the issue opens or reopens, except for a reconciler run failure, only once its step has kept failing for a day.
 _Avoid_: notification, page, ping
 
-**Catalog**:
-The in-repository record of every published tool version, written by the reconciler.
-_Avoid_: published list, inventory
+**Record**:
+The in-repository account of every published tool version of one tool, written by the reconciler once the push succeeded; a version without a record is not published.
+_Avoid_: catalog, published list, inventory
 
 **Record commit**:
-The reconciler's commit adding newly published tool versions, and the retirements of its tool definitions, to the catalog.
+The reconciler's commit adding newly published tool versions to the records.
 _Avoid_: catalog commit, publish commit
 
 **Tool release**:
 A GitHub release documenting one published tool image.
 
 **Release**:
-A versioned release `X.Y.Z` of the action together with its index; a draft, without its tag, until it is published.
+A versioned release `X.Y.Z` of the index of tools, with its signature; a draft, without its tag, until it is published.
 _Avoid_: toolset release, toolset version
 
 **Index**:
-The list, per platform, of every tool version available in a release with its layer digest.
+The signed list, per platform, of every tool version available in a release with its layer digest; `latest` is the index of the newest release.
 _Avoid_: manifest, toolset
+
+**Statement**:
+The text a release signs: the digest of its index, the hash of its list of tools, its release number and the time it was issued.
+_Avoid_: attestation, certificate
+
+**Envelope**:
+A statement together with its signatures, one per active key, published next to the index.
+_Avoid_: signature file, bundle
+
+**Keyring**:
+The public keys the action accepts signatures from, shipped inside the action.
+_Avoid_: trust store, key list
+
+**Minimum release**:
+The lowest release number the action accepts, shipped inside the action, so that an older signed index cannot be replayed.
+_Avoid_: floor, minimum version
+
+**Sign job**:
+The only job of a release that can sign: it rebuilds the index on its own and signs the statement only if it matches the index that was pushed.
+_Avoid_: signer, signing step
 
 ### Distribution
 
@@ -113,7 +134,7 @@ _Avoid_: PPA, apt mirror, apt cache
 ### Consumption
 
 **Selector**:
-A tool name with an optional version prefix (`java@21`), resolved to the highest matching version in the pinned release.
+A tool name with an optional version prefix (`java@21`), resolved to the highest matching version in the index the action reads.
 _Avoid_: version constraint, version spec
 
 **Present**:
@@ -121,5 +142,5 @@ A tool is present when the tool cache holds a complete version matching its sele
 _Avoid_: installed, pre-installed, cached
 
 **Install figures**:
-What one action run reports per selected tool: whether it was present, installed or failed, its version, and for an installed tool its size, duration and the registry it came from.
+What one action run reports per selected tool: whether it was present, installed or failed, its version, and for an installed tool its size, duration and the registry it came from, together with the digest of the index it read.
 _Avoid_: metrics, telemetry, stats
