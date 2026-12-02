@@ -94,18 +94,23 @@ export async function releaseAssets(github, git, release, ref) {
 }
 
 // The tools.json of release version at commit target (D7): the previous release's tools.json (previous: { version, tools }, its
-// tag the start of the diff; null for the first signed release, built from every record) + the version items of every record
-// changed since − the versions the tool definitions at target remove (D5).
+// tag the start of the diff; null for the first signed release, built from every record) + the version items changed since in
+// the records − the versions the tool definitions at target remove (D5).
 export function releaseTools(git, { version, target, previous }) {
   git.commit(target);
-  const paths = previous ? git.changed(git.commit(`refs/tags/${previous.version}`), target, 'published') : git.list(target, 'published');
+  const from = previous && git.commit(`refs/tags/${previous.version}`);
+  const paths = from ? git.changed(from, target, 'published') : git.list(target, 'published');
   const changed = {};
   for (const path of paths.filter((p) => RECORD_PATH.test(p))) {
     const json = git.show(target, path);
     // A deleted record removes nothing: records are never trimmed (D4), and only removed removes a version.
     if (json === null) continue;
     const tool = path.slice('published/'.length, -'.json'.length);
-    changed[tool] = parseRecord(tool, json);
+    // Items, not files: an item recorded before the previous release and left out of it (removed then) stays out once taken off
+    // removed, until a new revision of its version is recorded (ADR 0020).
+    const old = JSON.parse((from && git.show(from, path)) ?? '[]');
+    const before = new Map((Array.isArray(old) ? old : []).map((item) => [item?.version, JSON.stringify(item)]));
+    changed[tool] = parseRecord(tool, json).filter((item) => before.get(item.version) !== JSON.stringify(item));
   }
   return toolsJson(version, mergeTools({ previous: previous?.tools.tools ?? {}, changed, removed: removedAt(git, target) }));
 }
