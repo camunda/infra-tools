@@ -36,13 +36,13 @@ function checkout(name, commit) {
   return dir;
 }
 
-// Runs the guard for the run's commit in the checkout: its superseded output and job summary.
-async function guard(dir, runCommit) {
+// Runs the guard for the run's commit in the checkout, on branch: its superseded output and job summary.
+async function guard(dir, runCommit, branch = 'main') {
   const output = join(work, 'output');
   const summary = join(work, 'summary');
   await writeFile(output, '');
   await writeFile(summary, '');
-  execFileSync(SUPERSEDED, { cwd: dir, env: { ...process.env, GITHUB_SHA: runCommit, GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: summary } });
+  execFileSync(SUPERSEDED, { cwd: dir, env: { ...process.env, GITHUB_SHA: runCommit, GITHUB_REF_NAME: branch, GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: summary } });
   return { output: await readFile(output, 'utf8'), summary: await readFile(summary, 'utf8') };
 }
 
@@ -114,4 +114,20 @@ test('the record job checks the run in a depth-1 checkout of the tip of main', a
   assert.equal((await guard(record, run)).output, 'superseded=false\n');
   await commit({ 'build/tool.Dockerfile': 'FROM scratch\n' });
   assert.equal((await guard(record, run)).output, 'superseded=true\n');
+});
+
+test('a run on another branch compares with the tip of that branch, and takes its records', async () => {
+  git(origin, 'branch', 'refactor-architecture');
+  const run = git(origin, 'rev-parse', 'HEAD');
+  // main moves on; the branch gets a record commit.
+  await commit({ 'tools/node/tool.json': '{"lines":{"26":{}}}\n' });
+  git(origin, 'checkout', '--quiet', 'refactor-architecture');
+  await commit({ 'published/node.json': '[{"version":"26.11.2"}]\n' });
+  git(origin, 'checkout', '--quiet', 'main');
+  const plan = checkout('plan', run);
+  const { output, summary } = await guard(plan, run, 'refactor-architecture');
+  assert.equal(output, 'superseded=false\n');
+  assert.equal(summary, '');
+  assert.equal(await readFile(join(plan, 'published/node.json'), 'utf8'), '[{"version":"26.11.2"}]\n');
+  assert.equal((await guard(plan, run)).output, 'superseded=true\n');
 });
