@@ -112,8 +112,9 @@ jobs:
       fail-fast: false
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.builds) }}
-    # Multi-platform build and tests, the other platform under QEMU: a long-running runner.
-    runs-on: gcp-core-4-longrunning
+    # GitHub-hosted, never shared with another job: the job holds packages: write (PLAN.md A9). Multi-platform build and tests,
+    # the other platform under QEMU.
+    runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
     - name: Checkout
