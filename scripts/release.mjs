@@ -1,31 +1,66 @@
-// Usage: node release.mjs --image <registry>/<repository> --repository <owner>/<name> [--mirror <name>=<user>@<registry>/<repository>]...
-//        [--out <dir>]
-// The release (ADR 0013): publishes the draft release release-please created (lib/publish-release.mjs), its
-// index pushed to --image and copied to each --mirror, logged in as <user> with the token in MIRROR_TOKEN_<NAME>
-// (MIRROR_TOKEN_GAR for gar; a registry that asks for Basic auth, such as ECR, gets <user>:<token> on every request). Does
-// nothing without a draft. Writes to --out (default build/out/release), for failure-issues.mjs, the failure report of each step
-// that failed in reports/ (one JSON file per step; a step that never finished, its timeout, leaves one without its error) and
-// the failure issue scopes the steps that passed resolve in resolve.txt, one per line; also writes tools.json before its
-// upload, and the outcome to the job summary ($GITHUB_STEP_SUMMARY). Exits 1 when a step failed. Uses gh and its token
-// (GH_TOKEN, else GITHUB_TOKEN) for GitHub, GITHUB_TOKEN for the registry.
-import { appendFile, mkdir, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+// Usage: node release.mjs <job> --image <registry>/<repository> --repository <owner>/<name>
+//          [--mirror <name>=<user>@<registry>/<repository>]... [--out <dir>] [job options]
+//        node release.mjs report <step> --out <file> [--release <X.Y.Z>] [--error <text>]
+// The release jobs of release.yml that run with npm (lib/publish-release.mjs), each resumable (PLAN.md D8):
+// - prepare: builds the index of the draft release-please created, checks its new tool images on --image, copies them and the
+//   index to each --mirror and pushes the index to --image; writes tools.json to --out;
+// - attach --release <X.Y.Z> --signed <dir>: pushes the signature artifact of the sign job's output (dir: tools.json and
+//   index.envelope.json, from scripts/sign.mjs) to every registry, attaches both to the draft and writes its notes;
+// - publish [--release <X.Y.Z> [--draft]] --pages-url <url>: publishes the release in progress the prepare job found (a draft with
+//   --draft), moves latest, and writes the Renovate files of the Pages site to --out/pages unless <url> serves them already.
+// Each mirror is logged in as <user> with the token in MIRROR_TOKEN_<NAME> (MIRROR_TOKEN_GAR for gar; a registry that asks for
+// Basic auth, such as ECR, gets <user>:<token> on every request). Writes to --out (default build/out/release), for
+// failure-issues.mjs, the failure report of each step that failed in reports/ (one JSON file per step; a step that never finished,
+// its timeout, leaves one without its error) and the failure issue scopes the steps that passed resolve in resolve.txt, one per
+// line; the job's outputs to $GITHUB_OUTPUT (prepare: release, draft, target, index; publish: pages) and its outcome to the job
+// summary ($GITHUB_STEP_SUMMARY). Exits 1 when a step failed. FAIL_AT names the step that fails once its work is done (release.yml
+// fail-at, the resume test). Uses GH_TOKEN, else GITHUB_TOKEN, for GitHub (GITHUB_API_URL), and GITHUB_TOKEN for --image.
+// report writes the failure report of a release step to --out, for a job that failed without one of its own (release.yml).
+import { appendFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { publishRelease } from './lib/publish-release.mjs';
+import { toolsJsonBytes } from './lib/contract.mjs';
+import { gitRepository } from './lib/git.mjs';
+import { GitHub } from './lib/github.mjs';
+import { attachRelease, prepareRelease, publishRelease } from './lib/publish-release.mjs';
 import { releaseFailureReport } from './lib/release-failures.mjs';
 import { Registry } from './lib/registry.mjs';
-import { ghApi, ghJson, ROOT } from './lib/repository.mjs';
+import { ENVELOPE_ASSET, TOOLS_ASSET } from './lib/release.mjs';
 
-const USAGE = 'usage: node release.mjs --image <registry>/<repository> --repository <owner>/<name> [--mirror <name>=<user>@<registry>/<repository>]... [--out <dir>]';
-const { values } = parseArgs({
+const ROOT = fileURLToPath(new URL('..', import.meta.url));
+const USAGE = `usage: node release.mjs prepare|attach|publish --image <registry>/<repository> --repository <owner>/<name> [--mirror <name>=<user>@<registry>/<repository>]... [--out <dir>]
+         attach --release <X.Y.Z> --signed <dir>
+         publish [--release <X.Y.Z> [--draft]] --pages-url <url>
+       node release.mjs report <step> --out <file> [--release <X.Y.Z>] [--error <text>]`;
+
+const { values, positionals } = parseArgs({
+  allowPositionals: true,
   options: {
     image: { type: 'string' },
     repository: { type: 'string' },
     mirror: { type: 'string', multiple: true, default: [] },
-    out: { type: 'string', default: join(ROOT, 'build/out/release') },
+    out: { type: 'string' },
+    release: { type: 'string' },
+    draft: { type: 'boolean', default: false },
+    signed: { type: 'string' },
+    'pages-url': { type: 'string' },
+    error: { type: 'string' },
   },
 });
-if (!values.image || !values.repository) throw new Error(USAGE);
+const [job, reportStep] = positionals;
+
+if (job === 'report') {
+  if (!reportStep || !values.out) throw new Error(USAGE);
+  await mkdir(dirname(values.out), { recursive: true });
+  await writeFile(values.out, `${JSON.stringify(releaseFailureReport({ step: reportStep, release: values.release, error: values.error }), null, 2)}\n`);
+  process.exit(0);
+}
+const JOBS = ['prepare', 'attach', 'publish'];
+if (!JOBS.includes(job) || !values.image || !values.repository) throw new Error(USAGE);
+if (job === 'attach' && (!values.release || !values.signed)) throw new Error(USAGE);
+if (job === 'publish' && !values['pages-url']) throw new Error(USAGE);
+const out = values.out ?? join(ROOT, 'build/out/release');
 
 // A mirror without its token, its login step having failed, fails its own step without any request: the registry client would
 // otherwise send GITHUB_TOKEN to the mirror.
@@ -39,9 +74,8 @@ const mirrors = values.mirror.map((option) => {
   return { name, registry: new Registry(repository, { token, user }) };
 });
 
-const repo = `repos/${values.repository}`;
 // The failure reports, replacing those written before.
-const reports = join(values.out, 'reports');
+const reports = join(out, 'reports');
 async function writeReports(list) {
   await rm(reports, { recursive: true, force: true });
   await mkdir(reports, { recursive: true });
@@ -49,48 +83,62 @@ async function writeReports(list) {
 }
 await writeReports([]);
 
-// The tools.json asset of a release, by release id: a draft's tag name can be lost.
-const toolsJsonAsset = (id) => ghJson(`${repo}/releases/${id}/assets`).find((a) => a.name === 'tools.json');
-const github = {
-  listReleases: () => JSON.parse(ghApi('', '--paginate', '--slurp', `${repo}/releases?per_page=100`)).flat(),
-  toolNames: (ref) =>
-    ghJson(`${repo}/contents/tools?ref=${ref}`)
-      .filter((e) => e.type === 'dir')
-      .map((e) => e.name),
-  file: (path, ref) => ghJson(`${repo}/contents/${path}?ref=${ref}`, { accept: 'application/vnd.github.raw+json' }),
-  updateRelease: (id, fields) => ghJson(`${repo}/releases/${id}`, { method: 'PATCH', body: fields }),
-  // A failed upload can leave it in the starter state: no content.
-  toolsJson: ({ id }) => {
-    const asset = toolsJsonAsset(id);
-    return asset?.state === 'uploaded' ? ghApi('', '-H', 'Accept: application/octet-stream', `${repo}/releases/assets/${asset.id}`) : null;
-  },
-  uploadToolsJson: async ({ id }, content) => {
-    const path = join(values.out, 'tools.json');
-    await writeFile(path, content);
-    const asset = toolsJsonAsset(id);
-    if (asset) ghJson(`${repo}/releases/assets/${asset.id}`, { method: 'DELETE' });
-    ghApi('', '--method', 'POST', '-H', 'Content-Type: application/json', `https://uploads.github.com/${repo}/releases/${id}/assets?name=tools.json`, '--input', path);
-  },
-};
-
-const { release, failures, resolve } = await publishRelease({
+const common = {
   registry: new Registry(values.image),
   mirrors,
   repository: values.repository,
-  github,
+  github: new GitHub(values.repository, { token: process.env.GH_TOKEN || process.env.GITHUB_TOKEN, api: process.env.GITHUB_API_URL }),
+  git: gitRepository(ROOT),
   // The failures so far and the step in progress: one cut by the step's timeout is reported too.
   onStep: (step, version, failed) => writeReports([...failed, releaseFailureReport({ step, release: version })]),
   // Each step in a collapsed group, with its outcome and duration; a registry's retries go to stderr.
   log: (line) => console.log(line),
-});
-await writeReports(failures);
-await writeFile(join(values.out, 'resolve.txt'), resolve.map((scope) => `${scope}\n`).join(''));
+  failAt: process.env.FAIL_AT || undefined,
+};
 
+const outputs = {};
 const summary = [];
+let outcome;
+if (job === 'prepare') {
+  const { release, draft, target, tools, index, failures, resolve } = await prepareRelease(common);
+  Object.assign(outputs, { release: release ?? '', draft: String(draft), target: target ?? '', index: index ?? '' });
+  if (tools) await writeFile(join(out, TOOLS_ASSET), toolsJsonBytes(tools));
+  outcome = { failures, resolve, text: !release ? 'No release yet.' : draft ? `Release ${release}: index ${index} pushed to every registry.` : `No draft: release ${release} is published.` };
+} else if (job === 'attach') {
+  const signed = { tools: await readFile(join(values.signed, TOOLS_ASSET)), envelope: await readFile(join(values.signed, ENVELOPE_ASSET)) };
+  const { failures, resolve } = await attachRelease({ ...common, version: values.release, signed });
+  outcome = { failures, resolve, text: `Release ${values.release}: signature pushed to every registry, assets and notes attached.` };
+} else {
+  const pagesUrl = values['pages-url'].replace(/\/?$/, '/');
+  const deployed = async (name) => {
+    try {
+      const res = await fetch(new URL(name, pagesUrl), { cache: 'no-store' });
+      return res.ok ? await res.text() : null;
+    } catch {
+      return null; // deployed again
+    }
+  };
+  const expected = { version: values.release || null, draft: values.draft };
+  const { release, pages, failures, resolve } = await publishRelease({ ...common, expected, deployed });
+  const site = join(out, 'pages');
+  await rm(site, { recursive: true, force: true });
+  if (pages) {
+    await mkdir(site, { recursive: true });
+    for (const [name, content] of Object.entries(pages)) await writeFile(join(site, name), content);
+  }
+  outputs.pages = String(Boolean(pages));
+  const url = `https://github.com/${values.repository}/releases/tag/${release}`;
+  outcome = { failures, resolve, text: release ? `Release ${release} published: ${url}${pages ? `; Renovate files to deploy to ${pagesUrl}` : ''}` : 'No release yet.' };
+}
+
+const { failures, resolve, text } = outcome;
+await writeReports(failures);
+await writeFile(join(out, 'resolve.txt'), resolve.map((scope) => `${scope}\n`).join(''));
+if (process.env.GITHUB_OUTPUT) await appendFile(process.env.GITHUB_OUTPUT, Object.entries(outputs).map(([k, v]) => `${k}=${v}\n`).join(''));
+for (const [k, v] of Object.entries(outputs)) console.log(`${k}: ${v}`);
 if (!failures.length) {
-  const outcome = release ? `Release ${release} published: https://github.com/${values.repository}/releases/tag/${release}` : 'No draft release: every release is published.';
-  console.log(outcome);
-  summary.push('## Release', '', outcome, '');
+  console.log(text);
+  summary.push(`## Release: ${job}`, '', text, '');
 }
 for (const { key, context, state, errors } of failures) {
   const title = `Run failure: release ${[key.release, key.step].filter(Boolean).join(' ')}`;
@@ -98,7 +146,7 @@ for (const { key, context, state, errors } of failures) {
   summary.push(
     `## ${title}`,
     '',
-    `${context} ${state} The **Open, update and close the failure issues** step tracks it in its failure issue (\`run-failure\` label), with its procedure from \`docs/runbooks/release/${key.step.split('.')[0]}.md\`.`,
+    `${context} ${state} The **Failure issues** job tracks it in its failure issue (\`run-failure\` label), with its procedure from \`docs/runbooks/release/${key.step.split('.')[0]}.md\`.`,
     '',
   );
 }

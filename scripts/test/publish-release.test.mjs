@@ -1,255 +1,241 @@
-// Publishing the release (scripts/release.mjs, ADR 0013), against fake registries and a fake GitHub.
+// The release jobs of release.yml (release.mjs prepare, attach and publish, with the sign job's lib/sign.mjs between), against fake
+// registries, a fake GitHub and a git repository: a release from its draft to latest and Pages, reruns that change nothing, and
+// failures resumed by a rerun (D8).
 import assert from 'node:assert/strict';
 import { after, beforeEach, test } from 'node:test';
-import { publishRelease } from '../lib/publish-release.mjs';
-import { releaseFailureReport } from '../lib/release-failures.mjs';
+import { envelopeBytes, indexOf, signatureTag, toolsJson, verifyEnvelope } from '../lib/contract.mjs';
+import { GitHub } from '../lib/github.mjs';
+import { readSignature } from '../lib/publish-index.mjs';
+import { attachRelease, prepareRelease, publishRelease } from '../lib/publish-release.mjs';
 import { Registry } from '../lib/registry.mjs';
-import { parseToolDefinition } from '../lib/tool-definition.mjs';
-import { catalogEntry } from './catalog-entry.mjs';
+import { verifyReleaseAssets } from '../lib/release.mjs';
+import { localSigners, signRelease } from '../lib/sign.mjs';
+import { FakeGitHub, PUSH_TOKEN, READ_TOKEN } from './fake-github.mjs';
 import { FakeRegistry, TOKEN } from './fake-registry.mjs';
+import { keyPair, keyringFiles, record, tempRepo, toolDefinition, toolImage } from './release-fixtures.mjs';
 
 const REPOSITORY = 'camunda/infra-tools';
-const mavenDefinition = { source: { datasource: 'maven' }, publish: { lines: { 3.9: { versions: ['3.9.16'], revisions: { '3.9.16': 2 } } } }, install: { addToPath: 'bin' } };
-// The release commit: a draft release has no tag yet, so its files exist only at this commit.
-const COMMIT = '1279cdf9dd25cff3b284407d39f131ae50a2e546';
-const FILES = {
-  'tools/maven/tool.json': mavenDefinition,
-  'published/maven.json': [catalogEntry(parseToolDefinition('maven', mavenDefinition), '3.9.16', 2, '3.9')],
-};
-
-const draft = { id: 7, name: '0.1.0', tag_name: '0.1.0', target_commitish: COMMIT, body: '## Features\n\n* maven', draft: true };
-const published = { id: 3, name: '0.0.9', tag_name: '0.0.9', target_commitish: 'main', body: '', draft: false };
+const CHANGELOG = '## Features\n\n* **jq:** publish 1.8.1';
 
 let ghcr;
 let gar;
+let github;
+let repo;
+let key;
 let registry;
 let mirrors;
+let site; // the deployed Pages site
+const repos = [];
 beforeEach(async () => {
-  await Promise.all([ghcr, gar].filter(Boolean).map((f) => f.stop()));
+  await Promise.all([ghcr, gar, github].filter(Boolean).map((f) => f.stop()));
   ghcr = new FakeRegistry();
   gar = new FakeRegistry({ name: 'ci-30-162810/infra-tools/camunda/infra-tools', user: 'oauth2accesstoken' });
-  await Promise.all([ghcr.start(), gar.start()]);
+  github = new FakeGitHub(REPOSITORY);
+  await Promise.all([ghcr.start(), gar.start(), github.start()]);
   registry = new Registry(ghcr.repository, { token: TOKEN, scheme: 'http' });
   mirrors = [{ name: 'gar', registry: new Registry(gar.repository, { token: TOKEN, user: 'oauth2accesstoken', scheme: 'http', retryDelays: [0] }) }];
-  ghcr.addToolImage('maven-3.9.16-r2', { 'linux/amd64': Buffer.from('maven amd64'), 'linux/arm64': Buffer.from('maven arm64') });
+  repo = await tempRepo();
+  repos.push(repo);
+  key = keyPair();
+  site = {};
+  // Publishing a draft creates its tag.
+  github.onPublish = (release) => repo.tag(release.tag_name, release.target_commitish);
 });
-after(() => Promise.all([ghcr.stop(), gar.stop()]));
+after(() => Promise.all([ghcr.stop(), gar.stop(), github.stop(), ...repos.map((r) => r.remove())]));
 
-// GitHub as publishRelease uses it, holding releases and the draft's tools.json, with the files at the release commit; records
-// its writes in calls with whether the index was on ghcr.io and on the mirror by then. fail: the call that fails ('files',
-// 'list', 'notes', 'upload' or 'undraft'), until cleared.
-function fakeGitHub(releases, { fail } = {}) {
-  const state = () => ({ indexed: ghcr.manifest('0.1.0-tools') !== undefined, mirrored: gar.manifest('0.1.0-tools') !== undefined });
-  const failing = (call) => {
-    if (call === github.fail) throw new Error(`${call} failed`);
-  };
-  const github = {
-    releases: structuredClone(releases),
-    fail,
-    calls: [],
-    asset: null,
-    listReleases: async () => {
-      failing('list');
-      return structuredClone(github.releases);
-    },
-    toolNames: async (ref) => (ref === COMMIT ? ['maven'] : []),
-    file: async (path, ref) => {
-      failing('files');
-      return ref === COMMIT ? (FILES[path] ?? null) : null;
-    },
-    updateRelease: async (id, fields) => {
-      failing(fields.draft === false ? 'undraft' : 'notes');
-      github.calls.push({ id, ...fields, ...state() });
-      Object.assign(
-        github.releases.find((r) => r.id === id),
-        fields,
-      );
-    },
-    toolsJson: async () => github.asset,
-    uploadToolsJson: async (release, content) => {
-      failing('upload');
-      github.asset = content;
-      github.calls.push({ upload: release.id, release: JSON.parse(content).release, ...state() });
-    },
-  };
-  return github;
+const common = () => ({ registry, mirrors, repository: REPOSITORY, github: new GitHub(REPOSITORY, { token: PUSH_TOKEN, api: github.url, retryDelays: [0] }), git: repo.git });
+
+// Release X.Y.Z of files committed (records, tool definitions), drafted by release-please at that commit.
+async function draft(version, files) {
+  const target = await repo.commit(files);
+  github.addRelease({ tag_name: version, draft: true, target_commitish: target, body: CHANGELOG });
+  return target;
 }
 
-const run = (github) => publishRelease({ registry, mirrors, repository: REPOSITORY, github });
-const STEPS = ['release/drafts', 'release/index', 'release/mirror.gar', 'release/notes', 'release/undraft'];
+// The first release: jq 1.8.1 and node 26.13.1 published by the reconciler, the action's keyring holding the signing key.
+async function firstRelease() {
+  const jq = toolImage(ghcr, 'jq', '1.8.1');
+  const node = toolImage(ghcr, 'node', '26.13.1', { addToPath: null });
+  const target = await draft('2.0.0', { 'tools/jq/tool.json': toolDefinition(), 'tools/node/tool.json': toolDefinition(), 'published/jq.json': record(jq), 'published/node.json': record(node), ...keyringFiles(key) });
+  return { jq, node, target };
+}
 
-test('without a draft, every release is published: nothing is pushed or changed, and every release failure issue closes', async () => {
-  const github = fakeGitHub([published]);
-  const requests = ghcr.requests.length;
-  const outcome = await run(github);
-  assert.deepEqual(outcome, { release: null, failures: [], resolve: ['release'] });
-  assert.deepEqual(github.calls, []);
-  assert.equal(ghcr.requests.length, requests);
-  assert.deepEqual(gar.requests, []);
+// The release as release.yml runs it: prepare; for a draft, sign (sign job: its own read-only token, the digest pushed) and
+// attach, the smoke test passing; then publish, and the Pages deploy. failAt: the release.yml fail-at input. Returns what each
+// job returned.
+async function release({ failAt } = {}) {
+  const prepared = await prepareRelease({ ...common(), failAt });
+  if (prepared.failures.length) return { prepared };
+  let attached;
+  if (prepared.draft) {
+    const readOnly = new GitHub(REPOSITORY, { token: READ_TOKEN, api: github.url, retryDelays: [0] });
+    const signed = await signRelease({ github: readOnly, git: repo.git, version: prepared.release, target: prepared.target, expect: prepared.index, signers: localSigners([key.privateKeyPem]) });
+    attached = await attachRelease({ ...common(), version: prepared.release, signed: { tools: signed.toolsBytes, envelope: envelopeBytes(signed.envelope) }, failAt });
+    if (attached.failures.length) return { prepared, attached };
+  }
+  const published = await publishRelease({ ...common(), expected: { version: prepared.release, draft: prepared.draft }, deployed: async (name) => site[name] ?? null, failAt });
+  if (published.pages) site = published.pages;
+  return { prepared, attached, published };
+}
+
+const writes = () => [...ghcr.requests, ...gar.requests].filter((r) => !r.startsWith('GET') && !r.startsWith('HEAD'));
+const resetRequests = () => {
+  ghcr.requests = [];
+  gar.requests = [];
+  github.writes = [];
+};
+const failed = (result) => Object.values(result).flatMap((job) => job?.failures ?? []).map((f) => f.key.step);
+
+test('without any release, there is nothing to do', async () => {
+  const { prepared, published } = await release();
+  assert.deepEqual({ ...prepared, resolve: undefined }, { release: null, draft: false, failures: [], resolve: undefined });
+  assert.deepEqual(published, { release: null, pages: null, failures: [], resolve: ['release/drafts'] });
+  assert.deepEqual([...writes(), ...github.writes], []);
 });
 
-test('the draft is published from its commit: index on ghcr.io, then on every mirror, then notes and tools.json, then published as latest', async () => {
-  const github = fakeGitHub([published, draft]);
-  const outcome = await run(github);
-  assert.deepEqual(outcome, { release: '0.1.0', failures: [], resolve: STEPS });
-  assert.deepEqual(ghcr.indexEntries('0.1.0-tools').map((e) => `${e.platform} ${e.tag}`).sort(), ['linux/amd64 maven-3.9.16-r2', 'linux/arm64 maven-3.9.16-r2']);
-  assert.equal(await mirrors[0].registry.digest('0.1.0-tools'), await registry.digest('0.1.0-tools'));
-  const [notes, upload, undraft] = github.calls;
-  assert.equal(github.calls.length, 3);
-  // An update of a draft without its tag name and target would reset its tag name to untagged-<hash>.
-  assert.deepEqual({ ...notes, body: undefined }, { id: 7, tag_name: '0.1.0', target_commitish: COMMIT, body: undefined, indexed: true, mirrored: true });
-  assert.ok(notes.body.startsWith('## Features\n\n* maven\n\n'));
-  assert.match(notes.body, /## Tools/);
-  assert.deepEqual(upload, { upload: 7, release: '0.1.0', indexed: true, mirrored: true });
-  assert.deepEqual(undraft, { id: 7, tag_name: '0.1.0', target_commitish: COMMIT, draft: false, make_latest: 'true', indexed: true, mirrored: true });
+test('the first release goes from its draft to the registries, signed, attached, published, latest and Pages; a rerun changes nothing', async () => {
+  const { jq, node, target } = await firstRelease();
+  const result = await release();
+  assert.deepEqual(failed(result), []);
+  const tools = toolsJson('2.0.0', { jq: [jq], node: [node] });
+  const { digest } = indexOf(tools);
+  assert.equal(result.prepared.index, digest);
+  assert.deepEqual(result.prepared.resolve, ['release/drafts', 'release/index', 'release/mirror.gar']);
+  assert.deepEqual(result.attached.resolve, ['release/drafts', 'release/sign', 'release/notes']);
+  assert.deepEqual(result.published.resolve, ['release/drafts', 'release/undraft', 'release/latest', 'release/pages']);
+
+  // Same digests everywhere: the index, the tool images, latest; the signature artifact is the attached envelope.
+  for (const r of [registry, mirrors[0].registry]) {
+    assert.equal(await r.digest('2.0.0-tools'), digest);
+    assert.equal(await r.digest('latest'), digest);
+    for (const { tag } of [jq, node]) assert.equal(await r.digest(tag), await registry.digest(tag));
+    assert.deepEqual(await readSignature(r, digest), github.asset('2.0.0', 'index.envelope.json'));
+  }
+  // The draft is published at its target, with its tag name, its changelog and the tool tables, and its verified assets.
+  const published = github.release('2.0.0');
+  assert.deepEqual({ draft: published.draft, tag: published.tag_name, target: published.target_commitish, latest: published.make_latest }, { draft: false, tag: '2.0.0', target, latest: 'true' });
+  assert.ok(published.body.startsWith(`${CHANGELOG}\n\n<!-- infra-tools: tools -->\n## Tools\n\nIndex: \`2.0.0-tools\`\n\n### ➕ Added`));
+  const assets = { tools: github.asset('2.0.0', 'tools.json'), envelope: github.asset('2.0.0', 'index.envelope.json') };
+  assert.deepEqual(verifyReleaseAssets('2.0.0', assets, { [key.keyId]: key.publicKeyPem }).tools, tools);
+  assert.deepEqual(Object.keys(site).sort(), ['jq.json', 'node.json', 'release.json']);
+  assert.deepEqual(JSON.parse(site['node.json']), { releases: [{ version: '26.13.1', releaseTimestamp: '2026-12-01T00:00:00.000Z' }] });
+
+  resetRequests();
+  const rerun = await release();
+  assert.deepEqual(failed(rerun), []);
+  assert.deepEqual({ release: rerun.prepared.release, draft: rerun.prepared.draft, attached: rerun.attached }, { release: '2.0.0', draft: false, attached: undefined });
+  assert.equal(rerun.published.pages, null);
+  assert.deepEqual([...writes(), ...github.writes], []);
 });
 
-// Each failure: the failing call, the step it fails and its error; the writes a rerun still makes once it is gone.
-const FAILURES = [
-  { fail: 'files', step: 'index', error: 'files failed', rerun: ['notes', 'upload', 'undraft'] },
-  { fail: 'mirror', step: 'mirror.gar', error: /PUT .*\/manifests\/0\.1\.0-tools: HTTP 500/, rerun: ['notes', 'upload', 'undraft'] },
-  { fail: 'notes', step: 'notes', error: 'notes failed', rerun: ['notes', 'upload', 'undraft'] },
-  { fail: 'upload', step: 'notes', error: 'upload failed', rerun: ['upload', 'undraft'] },
-  { fail: 'undraft', step: 'undraft', error: 'undraft failed', rerun: ['undraft'] },
-];
-const writes = (calls) => calls.map((c) => (c.upload ? 'upload' : c.draft === false ? 'undraft' : 'notes'));
+test('a release builds on the previous one: only its new tool images are verified and copied, removed versions leave it', async () => {
+  const { jq } = await firstRelease();
+  await release();
+  const node = toolImage(ghcr, 'node', '26.14.0', { addToPath: null });
+  const jq2 = toolImage(ghcr, 'jq', '1.8.2');
+  await draft('2.1.0', {
+    'tools/node/tool.json': toolDefinition(['26.13.1']),
+    'published/node.json': record(toolImage(ghcr, 'node', '26.13.1', { addToPath: null }), node),
+    'published/jq.json': record(jq, jq2),
+  });
+  resetRequests();
+  const result = await release();
+  assert.deepEqual(failed(result), []);
+  const tools = toolsJson('2.1.0', { jq: [jq, jq2], node: [node] });
+  assert.equal(result.prepared.index, indexOf(tools).digest);
+  // On the mirror, only the new tool images, the index, its signature and latest.
+  const tagged = gar.requests.filter((r) => r.startsWith('PUT') && r.includes('/manifests/') && !r.includes('/manifests/sha256:')).map((r) => r.split('/manifests/')[1]);
+  assert.deepEqual(tagged, ['jq-1.8.2-r1', 'node-26.14.0-r1', '2.1.0-tools', signatureTag(indexOf(tools).digest), 'latest']);
+  const body = github.release('2.1.0').body;
+  assert.match(body, /Index: `2\.1\.0-tools`, previous: `2\.0\.0-tools`/);
+  assert.match(body, /### ➕ Added\n\n.*\n.*\n\| jq \| 1\.8\.2 .*\n\| node \| 26\.14\.0 /);
+  assert.match(body, /### ➖ Removed\n\n.*\n.*\n\| node \| 26\.13\.1 /);
+  assert.deepEqual(JSON.parse(site['node.json']).releases.map((r) => r.version), ['26.14.0']);
+  assert.equal(await registry.digest('latest'), indexOf(tools).digest);
+});
 
-for (const { fail, step, error, rerun } of FAILURES) {
-  test(`a failure of the ${step} step (${fail}) leaves the release a draft, is reported, and the next run completes the release`, async () => {
-    const github = fakeGitHub([published, draft], { fail });
-    if (fail === 'mirror') gar.rejected.add('0.1.0-tools');
-    const outcome = await run(github);
-    assert.equal(github.releases.find((r) => r.id === 7).draft, true);
-    assert.deepEqual(outcome.resolve, STEPS.slice(0, STEPS.indexOf(`release/${step}`)));
-    assert.equal(outcome.failures.length, 1);
-    const [failure] = outcome.failures;
-    assert.deepEqual(failure.key, { flow: 'release', step, release: '0.1.0' });
-    assert.deepEqual(Object.keys(failure.errors), [step]);
-    assert.match(failure.errors[step], typeof error === 'string' ? new RegExp(error) : error);
-    assert.match(failure.context, /0\.1\.0/);
-    assert.match(failure.state, /draft/);
-
-    github.fail = undefined;
-    gar.rejected.clear();
-    github.calls = [];
-    assert.deepEqual(await run(github), { release: '0.1.0', failures: [], resolve: STEPS });
-    assert.deepEqual(writes(github.calls), rerun);
-    assert.equal(github.releases.find((r) => r.id === 7).draft, false);
-    assert.equal(await mirrors[0].registry.digest('0.1.0-tools'), await registry.digest('0.1.0-tools'));
+// Each step, failed once its work is done (release.yml fail-at): the rerun completes the release, writing nothing twice.
+for (const step of ['drafts', 'index', 'mirror.gar', 'sign', 'notes', 'undraft', 'latest', 'pages']) {
+  test(`a failure at the ${step} step is reported, and a rerun completes the release from its end state`, async () => {
+    await firstRelease();
+    const first = await release({ failAt: step });
+    assert.deepEqual(failed(first), [step]);
+    const [report] = Object.values(first).flatMap((job) => job?.failures ?? []);
+    assert.deepEqual(report.key, { flow: 'release', step, ...(step !== 'drafts' && { release: '2.0.0' }) });
+    assert.match(report.errors[step], /failure injected once its work is done \(fail-at\)/);
+    const done = await release();
+    assert.deepEqual(failed(done), []);
+    const { digest } = indexOf(toolsJson('2.0.0', { jq: [toolImage(ghcr, 'jq', '1.8.1')], node: [toolImage(ghcr, 'node', '26.13.1', { addToPath: null })] }));
+    for (const r of [registry, mirrors[0].registry]) assert.equal(await r.digest('latest'), digest);
+    assert.equal(github.release('2.0.0').draft, false);
+    assert.deepEqual([...github.assets.values()].map((a) => a.name).sort(), ['index.envelope.json', 'tools.json']);
+    assert.deepEqual(Object.keys(site).sort(), ['jq.json', 'node.json', 'release.json']);
+    resetRequests();
+    assert.deepEqual(failed(await release()), []);
+    assert.deepEqual([...writes(), ...github.writes], []);
   });
 }
 
-test('a second draft is a run failure: nothing is pushed or changed, and no step issue closes', async () => {
-  const github = fakeGitHub([published, draft, { ...draft, id: 8, name: '0.2.0', tag_name: '0.2.0' }]);
-  const outcome = await run(github);
-  assert.deepEqual(outcome.resolve, []);
-  assert.equal(outcome.release, null);
-  const [failure] = outcome.failures;
-  assert.deepEqual(failure.key, { flow: 'release', step: 'drafts' });
-  assert.match(failure.errors.drafts, /^2 draft releases, 1 at most/);
-  assert.deepEqual(github.calls, []);
-  assert.equal(ghcr.manifest('0.1.0-tools'), undefined);
+test('a mirror that cannot be reached fails its step only: the release stays a draft until a rerun reaches it', async () => {
+  await firstRelease();
+  const reachable = mirrors;
+  mirrors = [{ name: 'gar', error: 'MIRROR_TOKEN_GAR is not set: the login step of mirror gar failed, see its log' }];
+  const result = await release();
+  assert.deepEqual(failed(result), ['mirror.gar']);
+  assert.equal(result.prepared.failures[0].errors['mirror.gar'], 'MIRROR_TOKEN_GAR is not set: the login step of mirror gar failed, see its log');
+  assert.equal(github.release('2.0.0').draft, true);
+  assert.deepEqual(gar.requests, []);
+  mirrors = reachable;
+  assert.deepEqual(failed(await release()), []);
+  assert.equal(github.release('2.0.0').draft, false);
 });
 
-test('a retargeted draft whose index changed is published: its index replaces the earlier one on ghcr.io and on every mirror', async () => {
-  const github = fakeGitHub([draft], { fail: 'notes' });
-  await run(github);
-  const earlier = await registry.digest('0.1.0-tools');
-  // Retargeted to a commit whose catalog adds a version.
-  ghcr.addToolImage('maven-3.9.17-r1', { 'linux/amd64': Buffer.from('maven 3.9.17 amd64'), 'linux/arm64': Buffer.from('maven 3.9.17 arm64') });
-  const catalog = [...FILES['published/maven.json'], catalogEntry(parseToolDefinition('maven', mavenDefinition), '3.9.17', 1, '3.9')];
-  const file = github.file;
-  github.file = async (path, ref) => (path === 'published/maven.json' ? catalog : file(path, ref));
-  github.fail = undefined;
-  assert.deepEqual(await run(github), { release: '0.1.0', failures: [], resolve: STEPS });
-  const digest = await registry.digest('0.1.0-tools');
-  assert.notEqual(digest, earlier);
-  assert.equal(await mirrors[0].registry.digest('0.1.0-tools'), digest);
-  assert.equal(github.releases.find((r) => r.id === 7).draft, false);
+test('a tool image not as its record says fails the index step, pushing no index', async () => {
+  const { jq } = await firstRelease();
+  ghcr.addToolImage(jq.tag, { 'linux/amd64': Buffer.from('overwritten'), 'linux/arm64': Buffer.from('overwritten') });
+  const result = await release();
+  assert.deepEqual(failed(result), ['index']);
+  assert.match(result.prepared.failures[0].errors.index, /jq 1\.8\.1: jq-1\.8\.1-r1 linux\/amd64 manifest is sha256:[0-9a-f]{64}, recorded: /);
+  assert.equal(await registry.exists('2.0.0-tools'), false);
 });
 
-test('a step that did not finish is reported without its error', () => {
-  const report = releaseFailureReport({ step: 'mirror.gar', release: '0.1.0' });
-  assert.deepEqual(report.key, { flow: 'release', step: 'mirror.gar', release: '0.1.0' });
-  assert.deepEqual(report.errors, { 'mirror.gar': "No log: the mirror.gar step did not finish (its timeout); see the run's job log." });
+test('without a draft, a rerun completes the latest published release: latest moved back, Pages deployed again', async () => {
+  await firstRelease();
+  await release();
+  const digest = await registry.digest('latest');
+  // A mirror's latest moved (no tag immutability, D15), and a Pages site lost.
+  const other = await mirrors[0].registry.digest(toolImage(ghcr, 'jq', '1.8.1').tag);
+  await mirrors[0].registry.putManifestBytes((await mirrors[0].registry.manifestAt(other)).bytes, 'application/vnd.oci.image.index.v1+json', 'latest');
+  site = {};
+  resetRequests();
+  const result = await release();
+  assert.deepEqual(failed(result), []);
+  assert.equal(await mirrors[0].registry.digest('latest'), digest);
+  assert.deepEqual(Object.keys(site).sort(), ['jq.json', 'node.json', 'release.json']);
+  assert.deepEqual(github.writes, []);
+  assert.deepEqual(writes(), [`PUT /v2/${gar.name}/manifests/latest`]);
 });
 
-test('each step is announced before it starts, with the failures so far, so one that never finishes can be reported', async () => {
-  const github = fakeGitHub([draft]);
-  const started = [];
-  const both = [{ name: 'ecr', error: 'no token' }, ...mirrors];
-  const onStep = async (step, release, failed) => started.push(`${step} ${release} [${failed.map((f) => f.key.step)}]`);
-  await publishRelease({ registry, mirrors: both, repository: REPOSITORY, github, onStep });
-  assert.deepEqual(started, ['drafts undefined []', 'index 0.1.0 []', 'mirror.ecr 0.1.0 []', 'mirror.gar 0.1.0 [mirror.ecr]']);
+test('a rerun keeps the signature artifact already pushed: the sign job signs again, with another issued time', async () => {
+  await firstRelease();
+  const first = await release({ failAt: 'notes' });
+  assert.deepEqual(failed(first), ['notes']);
+  const digest = first.prepared.index;
+  const pushed = await readSignature(registry, digest);
+  await release();
+  assert.deepEqual(await readSignature(registry, digest), pushed);
+  assert.deepEqual(await readSignature(mirrors[0].registry, digest), pushed);
+  assert.deepEqual(github.asset('2.0.0', 'index.envelope.json'), pushed);
+  assert.ok(verifyEnvelope(JSON.parse(pushed), { [key.keyId]: key.publicKeyPem }));
 });
 
-// The lines publishRelease logs outside the mirror copies, durations masked.
-function stepLines() {
-  const lines = [];
-  const log = (line) => {
-    if (/^(::|[\w.]+: )/.test(line)) lines.push(line.replace(/ in (\d+\.\d s|\d+m \d+s)$/, ' in …'));
-  };
-  return { lines, log };
-}
-
-test('each step is logged in its own group, then its outcome and duration; a rerun has nothing to do', async () => {
-  const github = fakeGitHub([draft], { fail: 'notes' });
-  const first = stepLines();
-  await publishRelease({ registry, mirrors, repository: REPOSITORY, github, log: first.log });
-  assert.deepEqual(first.lines, [
-    '::group::drafts',
-    '::endgroup::',
-    'drafts: done in …',
-    '::group::index',
-    '::endgroup::',
-    'index: 0.1.0-tools pushed in …',
-    '::group::mirror.gar',
-    '::endgroup::',
-    'mirror.gar: 0.1.0-tools copied in …',
-    '::group::notes',
-    '::endgroup::',
-    'notes: failed in …',
-  ]);
-  github.fail = undefined;
-  const rerun = stepLines();
-  await publishRelease({ registry, mirrors, repository: REPOSITORY, github, log: rerun.log });
-  assert.deepEqual(rerun.lines.filter((line) => !line.startsWith('::')), [
-    'drafts: done in …',
-    'index: nothing to do in …',
-    'mirror.gar: nothing to do in …',
-    'notes: done in …',
-    'undraft: done in …',
-  ]);
-});
-
-test('the layers of a mirror copy are logged in the group of its step', async () => {
-  const github = fakeGitHub([draft]);
-  const lines = [];
-  await publishRelease({ registry, mirrors, repository: REPOSITORY, github, log: (line) => lines.push(line) });
-  const group = lines.slice(lines.indexOf('::group::mirror.gar') + 1);
-  assert.deepEqual(group.slice(2, 4), ['2 copied (0.0 MB), 0 present, index tagged 0.1.0-tools', '::endgroup::']);
-  assert.match(group[0], /^layer sha256:[0-9a-f]{8}… 0\.0 MB copied in /);
-});
-
-test('a release listing that keeps failing is a failure of the drafts step', async () => {
-  const github = fakeGitHub([draft], { fail: 'list' });
-  const outcome = await run(github);
-  assert.deepEqual(outcome.resolve, []);
-  assert.deepEqual(outcome.failures.map((f) => [f.key, f.errors]), [[{ flow: 'release', step: 'drafts' }, { drafts: 'list failed' }]]);
-});
-
-test('a mirror whose login failed fails its own step without any request; the other mirrors still get the index', async () => {
-  const github = fakeGitHub([draft]);
-  const both = [{ name: 'ecr', error: 'MIRROR_TOKEN_ECR is not set: the login step of mirror ecr failed, see its log' }, ...mirrors];
-  const outcome = await publishRelease({ registry, mirrors: both, repository: REPOSITORY, github });
-  assert.deepEqual(outcome.resolve, ['release/drafts', 'release/index', 'release/mirror.gar']);
-  assert.deepEqual(outcome.failures.map((f) => [f.key.step, f.errors]), [['mirror.ecr', { 'mirror.ecr': 'MIRROR_TOKEN_ECR is not set: the login step of mirror ecr failed, see its log' }]]);
-  assert.equal(await mirrors[0].registry.digest('0.1.0-tools'), await registry.digest('0.1.0-tools'));
-});
-
-test('a failure outside the release steps is reported as the setup step, with the failed steps, for no release', () => {
-  const report = releaseFailureReport({ step: 'setup', error: 'Failed steps: Generate a GitHub token. See the job log of the run.' });
-  assert.deepEqual(report.key, { flow: 'release', step: 'setup' });
-  assert.deepEqual(report.errors, { setup: 'Failed steps: Generate a GitHub token. See the job log of the run.' });
-  assert.match(report.context, /outside the release steps/);
+test('the publish job publishes only the release in progress the prepare job found', async () => {
+  await firstRelease();
+  const prepared = await prepareRelease(common());
+  // A draft the prepare job did not see, signed nor smoke tested.
+  const result = await publishRelease({ ...common(), expected: { version: null, draft: false } });
+  assert.deepEqual(result.failures.map((f) => f.errors.drafts), ['the release in progress changed since the prepare job: draft 2.0.0, expected none']);
+  const unsigned = await publishRelease({ ...common(), expected: { version: prepared.release, draft: true } });
+  assert.match(unsigned.failures[0].errors.undraft, /release 2\.0\.0: no tools\.json asset/);
+  assert.equal(github.release('2.0.0').draft, true);
 });
