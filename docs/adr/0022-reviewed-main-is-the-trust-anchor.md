@@ -6,7 +6,7 @@ A signature on an index (ADR 0017) means one thing: it was built from reviewed `
 - **Bypass**: Renovate's bypass (integration 2740) is removed. The team 811245 and the Releases App bypass only through a pull request.
 - **Branches and tags**: only the Releases App writes `release-please--**` branches. A tag ruleset lets only the Apps create release and tool tags, and nobody move or delete them. Immutable releases are enabled if the organization has them.
 - **Dependencies**: only the jobs that plan install npm packages (Renovate is the only one), with `npm ci --ignore-scripts`, so a dependency cannot run code when it is installed, nor in a job that writes. Renovate waits at least 3 days before proposing an npm update (`minimumReleaseAge`) and never automerges `lockFileMaintenance`. The `sign` job runs no npm at all (ADR 0017).
-- **The record App**: the App that commits the records (ADR 0015) is a maintainer for these purposes. It is installed only on this repository, and its key is read with a Vault role of its own, bound to the repository, the workflow, `refs/heads/main` and the environment `records` of the commit job, never with the role pull request workflows share.
+- **The record App**: Infra Tools Records, the App that commits the records (ADR 0015), is a maintainer for these purposes. It is installed only on this repository, and its key is read with a Vault role of its own, bound to the repository, the workflow, `refs/heads/main` and the environment `records` of the commit job, never with the role pull request workflows share.
 
 ## Considered Options
 
