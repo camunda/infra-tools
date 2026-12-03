@@ -10,6 +10,6 @@
     "e2e": "node e2e/run.mjs"
   },
   "dependencies": {
-    "renovate": "44.258.3"
+    "renovate": "45.6.1"
   }
 }
