@@ -80,15 +80,15 @@ export async function publishIndex(registry, tools, { tags = [], release = '1.2.
   return digest;
 }
 
-// A copy of the action (action.yml, action/) in dir, with these public keys in its keyring and this min-release; returns the
-// path of its setup.sh.
-export async function copyAction(dir, { keys = [], minRelease } = {}) {
+// A copy of the action (action.yml, action/) in dir, with these public keys in its keyring and this min-release, 0.0.0 unless
+// given rather than the action's own, so that the test indexes' releases pass it; returns the path of its setup.sh.
+export async function copyAction(dir, { keys = [], minRelease = '0.0.0' } = {}) {
   await mkdir(dir, { recursive: true });
   await cp(join(ROOT, 'action.yml'), join(dir, 'action.yml'));
   await cp(join(ROOT, 'action'), join(dir, 'action'), { recursive: true });
   await mkdir(join(dir, 'action/keys'), { recursive: true });
   for (const pem of keys) await writeFile(join(dir, 'action/keys', `${keyIdOf(pem)}.pem`), pem);
-  if (minRelease) await writeFile(join(dir, 'action/min-release'), `${minRelease}\n`);
+  await writeFile(join(dir, 'action/min-release'), `${minRelease}\n`);
   return join(dir, 'action/setup.sh');
 }
 
