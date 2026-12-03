@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.9.0](https://github.com/camunda/infra-tools/compare/1.8.2...1.9.0) (2026-12-03)
+
+
+### Features
+
+* **build:** declare upstream checks in tool.json and verify jq's attestation ([7fe07f2](https://github.com/camunda/infra-tools/commit/7fe07f2da25a6911a10ed6f660c7257db584e59b))
+
 ## [1.8.2](https://github.com/camunda/infra-tools/compare/1.7.0...1.8.2) (2026-12-03)
 
 
