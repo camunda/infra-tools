@@ -18,12 +18,12 @@ permissions: {}
 jobs:
   analyze:
     name: Analyze dependencies
-    # The FOSSA API key comes from Vault, which fork pull requests cannot reach; skip them so they still get a green check.
+    # The FOSSA login needs a GitHub OIDC token, which fork pull requests cannot get; skip them so they still get a green check.
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     permissions:
       contents: read
       actions: read # fossa/info calls gh api .../actions/runs and gh run list
-      id-token: write # Vault OIDC/JWT auth
+      id-token: write # GitHub OIDC token for the FOSSA login
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -32,18 +32,13 @@ jobs:
       with:
         persist-credentials: false
 
-    - name: Import Secrets
-      id: secrets
-      uses: hashicorp/vault-action@892a26828f195e65540a40b4768ae4571f51ebfc # v4.0.0
+    - name: Log in to FOSSA
+      id: fossa-login
+      uses: camunda/infra-global-github-actions/fossa/oidc-login@398dd6792ed2a09edb9eb0e401cd7adedc010332 # fossa-1.1.4
       with:
-        url: ${{ secrets.VAULT_ADDR }}
-        method: jwt
-        role: ${{ secrets.VAULT_JWT_ROLE }}
-        path: ${{ secrets.VAULT_JWT_PATH }}
-        jwtGithubAudience: ${{ secrets.VAULT_JWT_AUDIENCE }}
-        exportEnv: false
-        secrets: |
-          secret/data/products/infra/ci/fossa FOSSA_API_KEY;
+        provider-id: '81'
+        username: ci-camunda-infra
+        push-only: 'false'
 
     - name: Setup fossa-cli
       uses: camunda/infra-global-github-actions/fossa/setup@b20a0e8f64ea6554900bab2d3fb3906be613aa19
@@ -55,7 +50,7 @@ jobs:
     - name: Analyze project
       uses: camunda/infra-global-github-actions/fossa/analyze@b20a0e8f64ea6554900bab2d3fb3906be613aa19
       with:
-        api-key: ${{ steps.secrets.outputs.FOSSA_API_KEY }}
+        api-key: ${{ steps.fossa-login.outputs.api-key }}
         branch: ${{ steps.info.outputs.head-ref }}
         revision-id: ${{ steps.info.outputs.head-revision }}
 
@@ -64,7 +59,7 @@ jobs:
       if: steps.info.outputs.is-pull-request == 'true'
       uses: camunda/infra-global-github-actions/fossa/pr-check@b20a0e8f64ea6554900bab2d3fb3906be613aa19
       with:
-        api-key: ${{ steps.secrets.outputs.FOSSA_API_KEY }}
+        api-key: ${{ steps.fossa-login.outputs.api-key }}
         base-ref: ${{ steps.info.outputs.base-ref }}
         # The most recent base commit with a FOSSA scan; the original base commit (which fails the check) when there is none.
         base-revision: >-
