@@ -1,21 +1,22 @@
 # Every path has a code owner, so the `main` ruleset's code owner review applies to every change (ADR 0022), except the two
-# files a release PR changes, which have none: release PRs auto-merge with no review and no App bypasses it.
-*                    @camunda/infrastructure
+# files a release PR changes, which have none: release PRs auto-merge with no review and no App bypasses it. For now one
+# owner for everything; later the infra team for every path and the infra maintenance DRI for the critical paths.
+*                    @clementnero
 
 # Critical paths: the code that builds, signs and releases the tools, the keys the builds trust, the tool definitions and the
-# records the releases are built from, the Node.js version the scripts run on, and the action consumers run. A review from the
-# infra maintenance DRI. Records come only from the records App's pushes: ci.yml also fails a pull request that changes them.
-/.github/CODEOWNERS  @camunda/infra-maintenance-dri
-/.github/**          @camunda/infra-maintenance-dri
-/.tool-versions      @camunda/infra-maintenance-dri
-/scripts/**          @camunda/infra-maintenance-dri
-/build/**            @camunda/infra-maintenance-dri
-/tools/*/tool.json   @camunda/infra-maintenance-dri
-/tools/*/*.sh        @camunda/infra-maintenance-dri
-/tools/*/keys/**     @camunda/infra-maintenance-dri
-/published/**        @camunda/infra-maintenance-dri
-/action/**           @camunda/infra-maintenance-dri
-/action.yml          @camunda/infra-maintenance-dri
+# records the releases are built from, the Node.js version the scripts run on, and the action consumers run. Records come only
+# from the records App's pushes: ci.yml also fails a pull request that changes them.
+/.github/CODEOWNERS  @clementnero
+/.github/**          @clementnero
+/.tool-versions      @clementnero
+/scripts/**          @clementnero
+/build/**            @clementnero
+/tools/*/tool.json   @clementnero
+/tools/*/*.sh        @clementnero
+/tools/*/keys/**     @clementnero
+/published/**        @clementnero
+/action/**           @clementnero
+/action.yml          @clementnero
 
 # The release PR's files (the release-merge workflow refuses a release PR that changes any other): no owner.
 /CHANGELOG.md
