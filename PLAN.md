@@ -194,7 +194,7 @@ The release tests run against dev infrastructure (D18): no test allowance reache
 5. Wipe: GitHub releases and tags, GHCR package versions, mirror repositories (no consumer found in the `camunda` org).
 6. Test key: `gcloud kms keys versions get-public-key 1 --key infra-tools-index-test --keyring infra-tools-signing-dev --location europe-west1 --project ci-30-162810`, committed as `action/keys/<keyId>.pem` with its keyId in `action/keys/test-keys.txt`; then the release tests R1 to R10, without mirrors (R2 on mirror runners after the merge).
 7. infra-core prod: pull request with the two prod commits (pool `infra-tools-signing` for `release.yml` on `main` only, key `infra-tools-index` bound to it; Vault role `github-actions-infra-tools-records-ci` bound to `main`), plans `camunda-ci-prod-gcp` and `vault-prod`, apply; a Vault admin stores a new App key: `vault kv put secret/products/infra-tools/ci/records RECORDS_APP_ID=<app id> RECORDS_APP_KEY=@<key>.pem`.
-8. Before merge: remove the TEST WINDOW markers (`release.yml` `prepare` and `NO_MIRRORS`, `reconcile.yml` plan job and records Vault switches), the test key and its keyId, the branch's releases, tags, packages and records; reset the release-please manifest; set `action/min-release`; switch the variables to prod (`…/infra-tools-signing/providers/gha-provider`, `…/keyRings/infra-tools-signing/cryptoKeys/infra-tools-index/cryptoKeyVersions/1`), delete the `VAULT_RECORDS_ADDR`, `_JWT_PATH`, `_JWT_AUDIENCE` secrets, set `VAULT_RECORDS_JWT_ROLE=github-actions-infra-tools-records-ci`; revoke the test App key; M3 rulesets; environments back to `main` only.
+8. Before merge: re-enable the Reconcile workflow (disabled during the test window: `main`'s scheduled run still has the old code, whose plan fails after the wipe); remove the TEST WINDOW markers (`release.yml` `prepare` and `NO_MIRRORS`, `reconcile.yml` plan job and records Vault switches), the test key and its keyId, the branch's releases, tags, packages and records; reset the release-please manifest; set `action/min-release`; switch the variables to prod (`…/infra-tools-signing/providers/gha-provider`, `…/keyRings/infra-tools-signing/cryptoKeys/infra-tools-index/cryptoKeyVersions/1`), delete the `VAULT_RECORDS_ADDR`, `_JWT_PATH`, `_JWT_AUDIENCE` secrets, set `VAULT_RECORDS_JWT_ROLE=github-actions-infra-tools-records-ci`; revoke the test App key; M3 rulesets; environments back to `main` only.
 9. After merge: remove the dev pool, key ring and Vault role (one file each in infra-core dev); the shared repository branch `infra-1138-infra-tools-action` (`infra-global-github-actions.worktrees/`), synced with the merged action. The action tests (`scripts/test/action.test.mjs`, `fake-registry.mjs`) stay in `camunda/infra-tools`: once the action moved, its CI checks out the shared repository at the synced commit and runs them there (P7).
 
 ### Order
@@ -235,7 +235,7 @@ Agents never write to `refactor-architecture` concurrently. Each builder works i
 | R1 | Bootstrap: reconcile publishes jq and node, the dedicated App commits records, release PR merged into the branch, draft, signing, assets, publication, `latest`, Pages | Statement verifies; Pages serves `jq.json` and `node.json` |
 | R2 | Consumer smoke test: `camunda/infra-github-demo` uses `camunda/infra-tools@<branch sha>` with jq, and node with `setup-node`, on GitHub-hosted and self-hosted mirror runners | Installs pass; the index digest is logged |
 | R3 | Resume: failure injected at the mirror copy (dispatch input), then rerun | Completes, no duplicates |
-| R4 | Drop: draft deleted, release PR reverted | Next release clean; number rule respected |
+| R4 | Pass: release 1.8.2 stopped after its draft was dropped (draft deleted, release PR reverted) and was released again under the same number, never signed before; a signed number is refused ("a release number is never reused", seen when 1.8.1 was proposed again), and the release moves on with `Release-As`. release-please ignores a commit that changes no file. |
 | R5 | New revision: jq `revisions` bumped | The index points to `-r2` only |
 | R6 | `removed`: one node version listed | Leaves the next index and Pages |
 | R7 | Tampering: fake `latest`, swapped manifest in a test repository | The action fails |
@@ -255,6 +255,7 @@ Agents never write to `refactor-architecture` concurrently. Each builder works i
 | R6 | Pass: node 26.13.1 left the 1.8.1 index and Pages; notes list it as removed. |
 | R7 | Pass on `ghcr.io`: an unsigned index, by tag and by digest, is refused ("no signature"), nothing installed. |
 | R8 | Pass: a second reconcile planned nothing, pushed nothing, committed nothing. |
+| R9 | Pass: 1.8.2 is signed with both test keys; each signature verifies on its own with openssl. |
 | R10 | Pass: the preset against the live Pages files proposes jq 1.8.2 and node 26.14.0 for exact pins, nothing for current ones. |
 
 ## Open checks
