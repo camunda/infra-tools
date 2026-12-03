@@ -10,3 +10,9 @@ How the repo's dependencies are covered by tests. Renovate automerges a dependen
 | | Rejects an invalid PR title | `lint.yml`, job `Validate PR title rejects`: runs the action with a subject pattern no title matches and asserts it fails. Part of the `Check Lint` gate. |
 
 Both usages are pinned together, so the Renovate PR for the action runs both tests against the new version.
+
+## ⚠️ Accepted risks
+
+### validate-title default pattern and types
+
+The rejection test passes its own `subject-pattern`, so the action's default `types` and `subject-pattern` are not asserted to reject. A workflow cannot supply an invalid PR title without opening a throwaway PR. Every PR title in this repo is validated with the defaults in the `Lint` job, so a default that rejects valid titles fails CI at once; a default that accepts invalid titles is caught in review of the release notes. Signed off by the maintainers in [PR 145](https://github.com/camunda/infra-tools/pull/145).
