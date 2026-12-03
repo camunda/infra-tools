@@ -326,8 +326,8 @@ jobs:
         cat "${RUNNER_TEMP}/record-files"
 
     # The records App, Infra Tools Records, installed on camunda/infra-tools only, with contents: write: it counts as a
-    # maintainer (PLAN.md M2). Its key is read with a Vault role of its own, VAULT_RECORDS_JWT_ROLE, not the shared
-    # VAULT_JWT_ROLE that pull_request workflows also use (maintenance.yml), from a path the shared roles' policy denies
+    # maintainer (PLAN.md M2). Its key is read with a Vault role of its own, named here (not projected as a secret), not the
+    # shared VAULT_JWT_ROLE that pull_request workflows also use (maintenance.yml), from a path the shared roles' policy denies
     # (products/infra/ci/infra-tools/*). Created outside this pull request: the App, its Vault secret
     # (INFRA_TOOLS_RECORDS_GITHUB_APP_ID, _INSTALLATION_ID, _PRIVATE_KEY), and the role,
     # bound to this repository, job_workflow_ref camunda/infra-tools/.github/workflows/reconcile.yml@refs/heads/main,
@@ -339,7 +339,7 @@ jobs:
       with:
         url: ${{ secrets.VAULT_ADDR }}
         method: jwt
-        role: ${{ secrets.VAULT_RECORDS_JWT_ROLE }}
+        role: github-actions-infra-tools-records-ci
         path: ${{ secrets.VAULT_JWT_PATH }}
         jwtGithubAudience: ${{ secrets.VAULT_JWT_AUDIENCE }}
         exportEnv: false # we rely on step outputs, no need for environment variables
