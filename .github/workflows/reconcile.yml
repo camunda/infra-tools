@@ -327,8 +327,9 @@ jobs:
 
     # The records App, Infra Tools Records, installed on camunda/infra-tools only, with contents: write: it counts as a
     # maintainer (PLAN.md M2). Its key is read with a Vault role of its own, VAULT_RECORDS_JWT_ROLE, not the shared
-    # VAULT_JWT_ROLE that pull_request workflows also use (maintenance.yml), from a path no shared role reads. Created outside
-    # this pull request: the App, its Vault secret (INFRA_TOOLS_RECORDS_APP_ID, _INSTALLATION_ID, _PRIVATE_KEY), and the role,
+    # VAULT_JWT_ROLE that pull_request workflows also use (maintenance.yml), from a path the shared roles' policy denies
+    # (products/infra/ci/infra-tools/*). Created outside this pull request: the App, its Vault secret
+    # (INFRA_TOOLS_RECORDS_GITHUB_APP_ID, _INSTALLATION_ID, _PRIVATE_KEY), and the role,
     # bound to this repository, job_workflow_ref camunda/infra-tools/.github/workflows/reconcile.yml@refs/heads/main,
     # environment records and non-pull_request events.
     - name: Import Secrets
@@ -343,8 +344,8 @@ jobs:
         jwtGithubAudience: ${{ secrets.VAULT_JWT_AUDIENCE }}
         exportEnv: false # we rely on step outputs, no need for environment variables
         secrets: |
-          secret/data/products/infra-tools/ci/records INFRA_TOOLS_RECORDS_APP_ID;
-          secret/data/products/infra-tools/ci/records INFRA_TOOLS_RECORDS_APP_PRIVATE_KEY;
+          secret/data/products/infra/ci/infra-tools/record INFRA_TOOLS_RECORDS_GITHUB_APP_ID;
+          secret/data/products/infra/ci/infra-tools/record INFRA_TOOLS_RECORDS_GITHUB_APP_PRIVATE_KEY;
 
     # The record commit pushed by an App starts the Release workflow, which a job token's would not.
     - name: Generate a GitHub token
@@ -352,8 +353,8 @@ jobs:
       if: steps.guard.outputs.superseded == 'false'
       uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
       with:
-        app-id: ${{ steps.vault-secrets.outputs.INFRA_TOOLS_RECORDS_APP_ID }}
-        private-key: ${{ steps.vault-secrets.outputs.INFRA_TOOLS_RECORDS_APP_PRIVATE_KEY }}
+        app-id: ${{ steps.vault-secrets.outputs.INFRA_TOOLS_RECORDS_GITHUB_APP_ID }}
+        private-key: ${{ steps.vault-secrets.outputs.INFRA_TOOLS_RECORDS_GITHUB_APP_PRIVATE_KEY }}
         permission-contents: write # push the record commit to the branch
 
     # One conventional entry per version (feat(node): publish 26.14.0), which release-please reads. Transient GitHub errors are
