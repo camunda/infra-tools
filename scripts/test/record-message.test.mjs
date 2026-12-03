@@ -12,8 +12,8 @@ import { recordItem } from './record-item.mjs';
 
 const MESSAGE = fileURLToPath(new URL('../record-message.sh', import.meta.url));
 
-const node = parseToolDefinition('node', { source: { datasource: 'node-version' }, publish: { lines: { 26: { from: '26.13.1' } } } });
-const jq = parseToolDefinition('jq', { source: { datasource: 'github-releases' }, publish: { lines: { 1: { from: '1.8.2' } } }, install: { addToPath: 'bin' } });
+const node = parseToolDefinition('node', { source: { datasource: 'node-version' }, verify: { sha256: true }, publish: { lines: { 26: { from: '26.13.1' } } } });
+const jq = parseToolDefinition('jq', { source: { datasource: 'github-releases' }, verify: { sha256: true }, publish: { lines: { 1: { from: '1.8.2' } } }, install: { addToPath: 'bin' } });
 const amd64 = { platforms: ['linux/amd64'] };
 
 let repo;

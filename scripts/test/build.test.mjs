@@ -15,11 +15,13 @@ import { recordItem } from './record-item.mjs';
 
 const java = parseToolDefinition('java', {
   source: { datasource: 'java-version' },
+  verify: { sha256: true },
   publish: { lines: { 21: { versions: ['21.0.12+8'], revisions: { '21.0.12+8': 2 } } } },
   install: { cacheFolder: 'Java_Temurin-Hotspot_jdk', archFolders: { amd64: 'x64', arm64: 'aarch64' } },
 });
 const maven = parseToolDefinition('maven', {
   source: { datasource: 'maven' },
+  verify: { sha256: true },
   publish: { lines: { 3.9: { versions: ['3.9.16'] }, '*': { from: '3.10.0' } } },
   install: { addToPath: 'bin' },
   test: { packages: ['openjdk-21-jre-headless', 'libatomic1'] },
@@ -40,6 +42,9 @@ test('a build target names the tool image tag and the build arguments of one too
       CACHE_FOLDER: 'maven',
       ARCH_FOLDERS: 'amd64=x64 arm64=arm64',
       TEST_PACKAGES: 'openjdk-21-jre-headless libatomic1',
+      VERIFY: 'sha256',
+      ATTESTATION_IDENTITY: '',
+      ATTESTATION_FROM: '',
     },
   });
 });
@@ -54,7 +59,28 @@ test('a build target writes build metadata as - and carries the revision of its 
     CACHE_FOLDER: 'Java_Temurin-Hotspot_jdk',
     ARCH_FOLDERS: 'amd64=x64 arm64=aarch64',
     TEST_PACKAGES: '',
+    VERIFY: 'sha256',
+    ATTESTATION_IDENTITY: '',
+    ATTESTATION_FROM: '',
   });
+});
+
+test('a build target passes the checks of its version, attestation from its from on with the signer of that version', () => {
+  const jq = parseToolDefinition('jq', {
+    source: { datasource: 'github-releases', packageName: 'jqlang/jq' },
+    publish: { lines: { 1: { from: '1.8.1' } } },
+    verify: { sha256: true, gpg: true, attestation: { from: '1.8.2', identity: 'https://github.com/jqlang/jq/.github/workflows/ci.yml@refs/tags/jq-{version}' } },
+    install: { addToPath: 'bin' },
+  });
+  const checks = (version) => (({ VERIFY, ATTESTATION_IDENTITY, ATTESTATION_FROM }) => ({ VERIFY, ATTESTATION_IDENTITY, ATTESTATION_FROM }))(buildTarget(jq, version).args);
+  assert.deepEqual(checks('1.8.1'), { VERIFY: 'sha256 gpg', ATTESTATION_IDENTITY: '', ATTESTATION_FROM: '1.8.2' });
+  assert.deepEqual(checks('1.8.2'), {
+    VERIFY: 'sha256 gpg attestation',
+    ATTESTATION_IDENTITY: 'https://github.com/jqlang/jq/.github/workflows/ci.yml@refs/tags/jq-1.8.2',
+    ATTESTATION_FROM: '1.8.2',
+  });
+  const unchecked = parseToolDefinition('gcloud', { source: { datasource: 'custom' }, publish: { lines: { '*': { from: '1.0.0' } } }, verify: { none: 'no checksum published' } });
+  assert.equal(buildTarget(unchecked, '1.0.0').args.VERIFY, '');
 });
 
 test('a build target takes the plan\'s revision, above its line\'s once a platform was added', () => {
@@ -114,7 +140,7 @@ beforeEach(async () => {
 });
 after(() => fake.stop());
 
-const node = parseToolDefinition('node', { source: { datasource: 'node-version' }, publish: { lines: { 26: { from: '26.14.0' } } } });
+const node = parseToolDefinition('node', { source: { datasource: 'node-version' }, verify: { sha256: true }, publish: { lines: { 26: { from: '26.14.0' } } } });
 const publishedAt = '2026-12-02T00:00:00.000Z';
 const target = (revision = 1) => buildTarget(node, '26.14.0', { revision });
 
@@ -179,7 +205,7 @@ test('a revision that adds a platform pushes it and reuses the recorded platform
   await assert.rejects(pushBuild({ registry, tool: node, target: target(2), dir: r2.dir, record: [first.item], reuse: 'node-26.13.1-r1', upstream: r2.upstream, publishedAt }), {
     message: 'node-26.13.1-r1: not the record item of node 26.14.0, nothing to reuse',
   });
-  const relocated = parseToolDefinition('node', { source: { datasource: 'node-version' }, publish: { lines: { 26: { from: '26.14.0' } } }, install: { cacheFolder: 'Node' } });
+  const relocated = parseToolDefinition('node', { source: { datasource: 'node-version' }, verify: { sha256: true }, publish: { lines: { 26: { from: '26.14.0' } } }, install: { cacheFolder: 'Node' } });
   await assert.rejects(pushBuild({ registry, tool: relocated, target: target(2), dir: r2.dir, record: [first.item], reuse: 'node-26.14.0-r1', upstream: r2.upstream, publishedAt }), {
     message: 'node-26.14.0-r1: built with another install block, its platforms cannot be reused: build every platform',
   });
@@ -226,7 +252,7 @@ test('a rebuild must start from the upstream artifact its version was recorded w
 // against the record all the same, which the dry run's build target (recorded: for dry runs only) must not decide.
 test('a new revision built for a push is checked against the upstream artifact of the recorded revision', () => {
   const record = [{ version: '1.8.2', tag: 'jq-1.8.2-r2', revision: 2, platforms: { 'linux/arm64': { upstream: `sha256:${'a'.repeat(64)}` } } }];
-  const target = buildTarget(parseToolDefinition('jq', { source: { datasource: 'github-releases' }, publish: { lines: { 1: { from: '1.8.2', revisions: { '1.8.2': 3 } } } } }), '1.8.2');
+  const target = buildTarget(parseToolDefinition('jq', { source: { datasource: 'github-releases' }, verify: { sha256: true }, publish: { lines: { 1: { from: '1.8.2', revisions: { '1.8.2': 3 } } } } }), '1.8.2');
   assert.equal(target.revision, 3);
   assert.deepEqual(upstreamChange(record, target.version, { 'linux/arm64': `sha256:${'0'.repeat(64)}` }), { tag: 'jq-1.8.2-r2', platforms: ['linux/arm64'] });
 });

@@ -12,6 +12,10 @@
       }
     }
   },
+  "verify": {
+    "sha256": true,
+    "gpg": true
+  },
   "setup": {
     "action": "actions/setup-node",
     "versionInput": "node-version"

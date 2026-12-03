@@ -1,6 +1,6 @@
 # Tool definition and build
 
-`tool.json` has three blocks: `source` (Renovate lookup options, passed as-is), `publish` (which versions are published) and `install` (tool cache layout), plus `setup` on tool-cache tools (their `setup-*` action, for the usage snippet of their tool releases), `test` (the apt packages its test needs) and `removed` (versions taken out, with the reason); unknown blocks and options are rejected. Blocks with only defaults can be left out.
+`tool.json` has the blocks `source` (Renovate lookup options, passed as-is), `publish` (which versions are published), `verify` (the checks of what `install.sh` downloads) and `install` (tool cache layout), plus `setup` on tool-cache tools (their `setup-*` action, for the usage snippet of their tool releases), `test` (the apt packages its test needs) and `removed` (versions taken out, with the reason); unknown blocks and options are rejected. Blocks with only defaults can be left out; `verify` has none and is required.
 
 | Option | Default | Explanation |
 | --- | --- | --- |
@@ -10,6 +10,11 @@
 | `source.extractVersion` | none | Regex turning an upstream tag into a version (e.g. `v26.11.1` → `26.11.1`). |
 | `publish.lines` | required | Version lines to publish, keyed by a major (`"21"`), a minor (`"1.25"`) or `"*"` (versions in no other line). |
 | `publish.minAge` | `1 day` | Wait after an upstream release before building it; a line can override it. |
+| `verify.sha256` | required, unless `verify.none` | `true`: `install.sh` checks the download against the sha256 upstream publishes (`verify-sha256`), kept in the record as its upstream digest. Every other check comes on top of it. |
+| `verify.gpg` | none | `true`: `install.sh` checks upstream's detached OpenPGP signature (`verify-gpg`, e.g. node's `SHASUMS256.txt.sig`) with only the armored public keys in the tool's `keys/` folder (`*.asc`). |
+| `verify.attestation.identity` | none | The GitHub Actions workflow that signs upstream's keyless Sigstore attestation, `https://github.com/<owner>/<repo>/<workflow path>@<ref>`, its ref holding `{version}` for the version, so that the signature is tied to it (e.g. `https://github.com/jqlang/jq/.github/workflows/ci.yml@refs/tags/jq-{version}`): `install.sh` checks the download against the attestation bundle of the release (`verify-attestation`, cosign), a SLSA provenance that must list the downloaded asset by its name and sha256. |
+| `verify.attestation.from` | every version | First version upstream attaches the attestation to; older versions are not checked against one. |
+| `verify.none` | none | Why upstream offers nothing to check (an accepted risk, ADR 0014); it excludes every other check. |
 | `install.cacheFolder` | tool name | Tool cache folder, matching what the tool's `setup-*` action expects (e.g. `Java_Temurin-Hotspot_jdk`). |
 | `install.archFolders` | `{"amd64": "x64", "arm64": "arm64"}` | Arch folder per platform, as the `setup-*` action expects it (e.g. `aarch64` for Java). |
 | `install.addToPath` | none | Folder added to `PATH`: the tool is a plain tool (`tools` input); without it, a tool-cache tool (`tool-cache` input). |
@@ -43,6 +48,21 @@ Each version belongs to exactly one line: lines never overlap (`26` and `26.11` 
       "26": { "from": "26.12.0", "versions": ["26.10.0"], "reason": "camunda/camunda ci.yml: node-version 26; parent/pom.xml pins 26.10.0 (Optimize)" },
       "*": { "from": "27.0.0" }
     }
+  },
+  "verify": {
+    "sha256": true,
+    "gpg": true
+  }
+}
+```
+
+`verify` names every check `install.sh` runs, or `none` with the reason: the build fails unless `install.sh` ran exactly the checks `verify` turns on for the version, so a declared check is never skipped and an undeclared one never runs unseen; a `verify-gpg` or `verify-attestation` call without its `verify` option fails. This guards against mistakes, not against a malicious `install.sh`, which is reviewed code. A tool with an attestation from some version on looks like this:
+
+```json
+{
+  "verify": {
+    "sha256": true,
+    "attestation": { "from": "1.8.2", "identity": "https://github.com/jqlang/jq/.github/workflows/ci.yml@refs/tags/jq-{version}" }
   }
 }
 ```
@@ -59,8 +79,8 @@ A tool that has `removed` looks like this:
 }
 ```
 
-- Build stages (`build/tool.Dockerfile`): `builder` image (build platform, never published) → `install` stage: `install-tool` runs `install.sh` with `VERSION`, `TARGETARCH`, `ARCH` (tool cache arch folder), `DEST` and `UPSTREAM`, then marks `DEST` complete → `upstream` stage holding `/upstream`, the sha256 of the upstream artifact, written by `install.sh` to the file `UPSTREAM` names (nothing when upstream publishes no checksum) → `FROM scratch` tool image holding `/opt/hostedtoolcache/<cacheFolder>/<folder version>/<arch>`, its image index annotated with the build commit (`org.opencontainers.image.revision`).
-- Upstream verification (ADR 0014): `install.sh` checks the download against upstream's checksum, and against upstream's signature when there is one, with keys pinned in the repository; a failed check fails the build as a tool failure. The sha256 it writes to `UPSTREAM` is kept in the record, and a rebuild of the same version must match it.
+- Build stages (`build/tool.Dockerfile`): `builder` image (build platform, never published) → `install` stage: `install-tool` runs `install.sh` with `VERSION`, `TARGETARCH`, `ARCH` (tool cache arch folder), `DEST`, `UPSTREAM` and the checks of `verify` (`VERIFY`, `ATTESTATION_IDENTITY`, and `GPG_KEYS`, the tool's `keys/` folder, with gpg), fails unless `install.sh` ran exactly those checks, then marks `DEST` complete → `upstream` stage holding `/upstream`, the sha256 of the upstream artifact, written by `install.sh` to the file `UPSTREAM` names (nothing when upstream publishes no checksum) → `FROM scratch` tool image holding `/opt/hostedtoolcache/<cacheFolder>/<folder version>/<arch>`, its image index annotated with the build commit (`org.opencontainers.image.revision`).
+- Upstream verification (ADR 0014): `install.sh` checks the download with the checks `verify` declares: upstream's checksum (`verify-sha256 <file> <sha256>`), its signature with the keys pinned in the repository (`verify-gpg <signature> <file>`), its Sigstore attestation signed by the declared workflow and listing the asset by name (`verify-attestation <file> <bundle url> <asset name>`, which checks nothing before `verify.attestation.from`); a failed check fails the build as a tool failure. The sha256 it writes to `UPSTREAM` is kept in the record, and a rebuild of the same version must match it.
 - Test stage (`build/test.Dockerfile`): each Ubuntu release our runners use (`UBUNTU_RELEASES`) on the target platform with the tool's `test.packages` (apt skipped when it has none), layer copied in, `test.sh` run with `VERSION` and `TOOL_DIR`; never published.
 - Version differences: `if version ≥ X` in the default `install.sh` and `test.sh`.
 - Versions with build metadata: `+` is written as `-` in folder names and tags (`java-21.0.12-101.0.LTS-r1`).

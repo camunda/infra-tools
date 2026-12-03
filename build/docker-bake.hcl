@@ -8,6 +8,10 @@ variable "FOLDER_VERSION" {}
 variable "CACHE_FOLDER" {}
 variable "ARCH_FOLDERS" {}
 variable "TEST_PACKAGES" {}
+# The checks install.sh must run (tool.json verify), and the signer and from of attestation.
+variable "VERIFY" {}
+variable "ATTESTATION_IDENTITY" {}
+variable "ATTESTATION_FROM" {}
 variable "LAYOUT" {}
 # Where the `upstream` target writes its output.
 variable "UPSTREAM_DIR" {}
@@ -26,10 +30,13 @@ variable "UBUNTU_RELEASES" {
 
 target "_args" {
   args = {
-    VERSION        = VERSION
-    FOLDER_VERSION = FOLDER_VERSION
-    CACHE_FOLDER   = CACHE_FOLDER
-    ARCH_FOLDERS   = ARCH_FOLDERS
+    VERSION              = VERSION
+    FOLDER_VERSION       = FOLDER_VERSION
+    CACHE_FOLDER         = CACHE_FOLDER
+    ARCH_FOLDERS         = ARCH_FOLDERS
+    VERIFY               = VERIFY
+    ATTESTATION_IDENTITY = ATTESTATION_IDENTITY
+    ATTESTATION_FROM     = ATTESTATION_FROM
   }
   platforms = split(",", PLATFORMS)
 }

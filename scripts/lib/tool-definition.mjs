@@ -1,12 +1,14 @@
-// Tool definitions (tools/<tool>/tool.json): three blocks, source (Renovate lookup, passed as-is), publish (version
-// lines) and install (tool cache layout), plus setup for tool-cache tools (their setup-* action, for the usage snippet of
-// their tool releases), test (the apt packages its test needs) and removed (versions never built and left out of the next
-// release, with the reason). Blocks with only defaults can be left out.
+// Tool definitions (tools/<tool>/tool.json): source (Renovate lookup, passed as-is), publish (version lines), verify (the checks
+// install.sh runs on what it downloads, or none with the reason) and install (tool cache layout), plus setup for tool-cache tools
+// (their setup-* action, for the usage snippet of their tool releases), test (the apt packages its test needs) and removed
+// (versions never built and left out of the next release, with the reason). Blocks with only defaults can be left out; verify
+// never has defaults.
 import { compareVersions, inLine } from './versions.mjs';
 
 const OPTIONS = {
   source: ['datasource', 'packageName', 'versioning', 'extractVersion'],
   publish: ['minAge', 'lines'],
+  verify: ['sha256', 'gpg', 'attestation', 'none'],
   install: ['cacheFolder', 'archFolders', 'addToPath'],
   setup: ['action', 'versionInput', 'with'],
   test: ['packages'],
@@ -36,6 +38,7 @@ export function parseToolDefinition(name, json) {
     name,
     source: { packageName: name, ...json.source },
     publish: { ...DEFAULTS.publish, ...json.publish },
+    verify: { ...json.verify },
     install: { cacheFolder: name, ...DEFAULTS.install, ...json.install },
     ...(json.setup && { setup: { with: {}, ...json.setup } }),
     test: { ...DEFAULTS.test, ...json.test },
@@ -43,6 +46,7 @@ export function parseToolDefinition(name, json) {
   };
   if (!tool.source.datasource) fail('missing source.datasource');
   if (!tool.publish.lines || !Object.keys(tool.publish.lines).length) fail('missing publish.lines');
+  if (!json.verify) fail('missing verify: the checks install.sh runs on what it downloads (sha256, gpg, attestation), or none with the reason');
   const { archFolders, addToPath } = tool.install;
   if (typeof archFolders?.amd64 !== 'string' || typeof archFolders?.arm64 !== 'string') fail('install.archFolders needs a folder for amd64 and arm64');
   if (addToPath !== null && typeof addToPath !== 'string') fail('install.addToPath is a folder name');
@@ -64,8 +68,16 @@ export function parseToolDefinition(name, json) {
   if (reason !== null && typeof reason !== 'string') fail('removed.reason is a string');
   if (versions.length && !reason) fail('removed.versions needs removed.reason, why they are never published (ADR 0012)');
   validateLines(tool, fail);
+  validateVerify(tool.verify, fail);
   return tool;
 }
+
+const CHECKS = ['sha256', 'gpg', 'attestation'];
+
+// The checks install.sh runs on the downloads of a version, which install-tool requires (build/builder.Dockerfile): those of
+// verify, attestation from its from on.
+export const checksOf = (tool, version) =>
+  CHECKS.filter((check) => tool.verify[check] && (check !== 'attestation' || !tool.verify.attestation.from || compareVersions(version, tool.verify.attestation.from) >= 0));
 
 export const PLATFORMS = ['linux/amd64', 'linux/arm64'];
 
@@ -142,6 +154,28 @@ function validateLines(tool, fail) {
       fail(`publish.lines.${key} is at or above publish.lines.* (from ${from}); move "*".from past ${key}`);
     }
   }
+}
+
+// A tool states what is checked, or that nothing can be (ADR 0014): no check is ever implied.
+function validateVerify(verify, fail) {
+  if (verify.none !== undefined) {
+    if (typeof verify.none !== 'string' || !verify.none) fail('verify.none is the reason upstream offers nothing to check');
+    if (Object.keys(verify).length > 1) fail('verify.none goes alone: it says no check is possible');
+    return;
+  }
+  // The checksum is always checked (ADR 0014): it applies to every version, and gives the record its upstream digest.
+  if (verify.sha256 !== true) fail('verify.sha256 is true: upstream\'s checksum is always checked; without one, verify.none with the reason');
+  if (verify.gpg !== undefined && verify.gpg !== true) fail('verify.gpg is true: the keys are the armored keys in the tool\'s keys/ folder (*.asc)');
+  const { attestation } = verify;
+  if (attestation !== undefined && (typeof attestation !== 'object' || attestation === null || Array.isArray(attestation))) fail('verify.attestation is an object');
+  for (const option of Object.keys(attestation ?? {})) {
+    if (!['identity', 'from'].includes(option)) fail(`unknown option verify.attestation.${option}`);
+  }
+  // {version} in the ref ties the signature to the version: an attested older binary never passes for a newer one.
+  if (attestation && (typeof attestation.identity !== 'string' || !/^https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/\S+@\S*\{version\}\S*$/.test(attestation.identity))) {
+    fail('verify.attestation.identity is the workflow that signs, https://github.com/<owner>/<repo>/<workflow path>@<ref>, its ref holding {version} (e.g. @refs/tags/v{version})');
+  }
+  if (attestation?.from !== undefined && typeof attestation.from !== 'string') fail('verify.attestation.from is a version string');
 }
 
 const checkDuration = (fail, option, value) => {

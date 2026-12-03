@@ -1,14 +1,15 @@
 // What the install scripts of tools/jq and tools/node check before they install an upstream artifact (ADR 0014): a valid artifact
-// installs and its sha256 is recorded for the build; a tampered artifact, a tampered or missing signature, a signature of a key
-// that is not pinned or that expired, and a missing checksum fail the build. The scripts run as in the builder image (build/ on
-// PATH), against a local stand-in for upstream with throwaway signing keys: no network. Needs gpg, gpgv and xz.
+// installs, its sha256 is recorded for the build and each check run is recorded for install-tool; a tampered artifact, a tampered
+// or missing signature, a signature of a key that is not pinned or that expired, a missing checksum and an attestation that is
+// missing or does not verify fail the build. The scripts run as in the builder image (build/ on PATH), against a local stand-in
+// for upstream with throwaway signing keys and a stand-in for cosign: no network. Needs gpg, gpgv, jq and xz.
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
@@ -23,6 +24,13 @@ set -euo pipefail
 src="\${FAKE_UPSTREAM}/\${1#https://}"
 [[ -f "\${src}" ]] || { echo "download: \${1}: not found" >&2; exit 22; }
 if [[ -n "\${2-}" ]]; then cp "\${src}" "\$2"; else cat "\${src}"; fi
+`;
+
+// Stands in for cosign: writes its arguments, one per line, to COSIGN_CALLS, then fails with FAKE_COSIGN_ERROR when it is set.
+const FAKE_COSIGN = `#!/usr/bin/env bash
+printf '%s\\n' "\$@" >"\${COSIGN_CALLS}"
+if [[ -n "\${FAKE_COSIGN_ERROR-}" ]]; then echo "Error: \${FAKE_COSIGN_ERROR}" >&2; exit 1; fi
+echo 'Verified OK'
 `;
 
 let work;
@@ -59,6 +67,7 @@ before(async () => {
   bin = join(work, 'bin');
   await mkdir(bin);
   await writeFile(join(bin, 'download'), FAKE_DOWNLOAD, { mode: 0o755 });
+  await writeFile(join(bin, 'cosign'), FAKE_COSIGN, { mode: 0o755 });
   signers.pinned = newSigner('pinned');
   signers.stranger = newSigner('stranger');
   signers.expired = newSigner('expired', { expired: true });
@@ -86,16 +95,35 @@ async function upstreamServing(files) {
 }
 
 // Runs an install script as install-tool does in the builder image: its status, error output, the upstream digest it recorded
-// (empty: none) and the folder it installed into.
+// (empty: none), the checks it recorded, in order, the arguments cosign was called with (null: not called) and the folder it
+// installed into.
 async function install(script, env, upstream) {
   const dest = await mkdtemp(join(work, 'dest-'));
-  const recorded = join(await mkdtemp(join(work, 'out-')), 'upstream');
+  const out = await mkdtemp(join(work, 'out-'));
+  const [recorded, verified, cosignCalls] = ['upstream', 'verified', 'cosign'].map((f) => join(out, f));
   await writeFile(recorded, '');
+  await writeFile(verified, '');
   const result = spawnSync(script, {
-    env: { PATH: `${bin}:${join(ROOT, 'build')}:${process.env.PATH}`, HOME: work, DEST: dest, UPSTREAM: recorded, FAKE_UPSTREAM: upstream, ...env },
+    env: {
+      PATH: `${bin}:${join(ROOT, 'build')}:${process.env.PATH}`,
+      HOME: work,
+      DEST: dest,
+      UPSTREAM: recorded,
+      VERIFIED: verified,
+      FAKE_UPSTREAM: upstream,
+      COSIGN_CALLS: cosignCalls,
+      ...env,
+    },
     encoding: 'utf8',
   });
-  return { status: result.status, stderr: result.stderr, upstream: await readFile(recorded, 'utf8'), dest };
+  return {
+    status: result.status,
+    stderr: result.stderr,
+    upstream: await readFile(recorded, 'utf8'),
+    verified: (await readFile(verified, 'utf8')).split('\n').filter(Boolean),
+    cosign: existsSync(cosignCalls) ? (await readFile(cosignCalls, 'utf8')).split('\n').filter(Boolean) : null,
+    dest,
+  };
 }
 
 // jq
@@ -103,13 +131,82 @@ async function install(script, env, upstream) {
 const JQ = 'https://github.com/jqlang/jq/releases/download/jq-1.8.2';
 const jqBinary = '#!/bin/sh\necho jq-1.8.2\n';
 const jqSums = (binary) => `${sha256('other')}  jq-linux-arm64\n${sha256(binary)}  jq-linux-amd64\n${sha256(binary)}  jq-linux64\n`;
-const jq = async (files) => install(join(ROOT, 'tools/jq/install.sh'), { VERSION: '1.8.2', TARGETARCH: 'amd64' }, await upstreamServing(files));
+// jq-attestation.json as upstream attaches it: a Sigstore bundle whose DSSE payload lists each release asset by name and sha256
+// (the stand-in for cosign does not check its signature).
+const jqBundle = (subjects) =>
+  JSON.stringify({
+    mediaType: 'application/vnd.dev.sigstore.bundle.v0.3+json',
+    dsseEnvelope: {
+      payloadType: 'application/vnd.in-toto+json',
+      payload: Buffer.from(JSON.stringify({ _type: 'https://in-toto.io/Statement/v1', subject: subjects, predicateType: 'https://slsa.dev/provenance/v1' })).toString('base64'),
+      signatures: [{ sig: 'c2ln' }],
+    },
+  });
+const jqRelease = {
+  [`${JQ}/jq-linux-amd64`]: jqBinary,
+  [`${JQ}/sha256sum.txt`]: jqSums(jqBinary),
+  [`${JQ}/jq-attestation.json`]: jqBundle([{ name: 'jq-linux-arm64', digest: { sha256: sha256('other') } }, { name: 'jq-linux-amd64', digest: { sha256: sha256(jqBinary) } }]),
+};
+// The signer and from tool.json gives jq 1.8.2 (install-tool sets them from the build arguments).
+const SIGNER = 'https://github.com/jqlang/jq/.github/workflows/ci.yml@refs/tags/jq-1.8.2';
+const jq = async (files, env = {}) =>
+  install(join(ROOT, 'tools/jq/install.sh'), { VERSION: '1.8.2', TARGETARCH: 'amd64', ATTESTATION_IDENTITY: SIGNER, ATTESTATION_FROM: '1.8.2', ...env }, await upstreamServing(files));
 
-test('jq: a binary matching sha256sum.txt is installed, executable, and its sha256 recorded', async () => {
-  const result = await jq({ [`${JQ}/jq-linux-amd64`]: jqBinary, [`${JQ}/sha256sum.txt`]: jqSums(jqBinary) });
+test('jq: a binary matching sha256sum.txt and its attestation is installed, executable, and its sha256 recorded', async () => {
+  const result = await jq(jqRelease);
   assert.equal(result.status, 0, result.stderr);
   assert.equal(execFileSync(join(result.dest, 'bin/jq'), { encoding: 'utf8' }), 'jq-1.8.2\n');
   assert.equal(result.upstream, `sha256:${sha256(jqBinary)}\n`);
+  assert.deepEqual(result.verified, ['sha256', 'attestation']);
+});
+
+test('jq: the attestation is a SLSA provenance signed in GitHub Actions by the release workflow of its tag', async () => {
+  const [command, ...args] = (await jq(jqRelease)).cosign;
+  assert.equal(command, 'verify-blob-attestation');
+  const option = (name) => args[args.indexOf(name) + 1];
+  assert.equal(option('--type'), 'https://slsa.dev/provenance/v1');
+  assert.equal(option('--certificate-identity'), SIGNER);
+  assert.equal(option('--certificate-oidc-issuer'), 'https://token.actions.githubusercontent.com');
+  assert.match(option('--bundle'), /bundle\.json$/);
+  assert.match(args.at(-1), /\/bin\/jq$/);
+});
+
+test('jq: an attestation that does not verify fails the build', async () => {
+  const result = await jq(jqRelease, { FAKE_COSIGN_ERROR: 'expected SAN value "x", got "y"' });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /verify-attestation: .*bin\/jq: Error: expected SAN value/);
+  assert.deepEqual(result.verified, ['sha256']);
+});
+
+// cosign matches the digest among every asset of the release: the binary of another platform would pass without the name.
+test('jq: an attestation listing the binary under another asset name fails the build', async () => {
+  const bundle = jqBundle([{ name: 'jq-linux-armhf', digest: { sha256: sha256(jqBinary) } }]);
+  const result = await jq({ ...jqRelease, [`${JQ}/jq-attestation.json`]: bundle });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /verify-attestation: .*the attestation does not list jq-linux-amd64 with sha256 /);
+  assert.deepEqual(result.verified, ['sha256']);
+});
+
+test('jq: a missing jq-attestation.json fails the build', async () => {
+  const result = await jq({ ...jqRelease, [`${JQ}/jq-attestation.json`]: null });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /jq-attestation\.json: not found/);
+  assert.equal(result.cosign, null);
+});
+
+test('jq: a version before verify.attestation.from downloads and checks no attestation', async () => {
+  const result = await jq({ ...jqRelease, [`${JQ}/jq-attestation.json`]: null }, { ATTESTATION_IDENTITY: '', ATTESTATION_FROM: '1.8.3' });
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(result.verified, ['sha256']);
+  assert.equal(result.cosign, null);
+  assert.match(result.stderr, /verify-attestation: .*not checked, 1\.8\.2 is before verify\.attestation\.from 1\.8\.3/);
+});
+
+test('jq: without verify.attestation in tool.json, the attestation check fails the build instead of passing unchecked', async () => {
+  const result = await jq(jqRelease, { ATTESTATION_IDENTITY: '', ATTESTATION_FROM: '' });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /verify-attestation: no signer: tool\.json has no verify\.attestation/);
+  assert.equal(result.cosign, null);
 });
 
 test('jq: a binary that differs from sha256sum.txt fails the build and records nothing', async () => {
@@ -167,10 +264,12 @@ async function nodeTool(keys) {
   return join(dir, 'install.sh');
 }
 
-// Runs the node install script against the release, with any file replaced (null: not served), and the keys the tool pins.
-async function node({ keys = [signers.pinned], tarball = release.tarball, shasums = release.shasums, signature = release.signature } = {}) {
+// Runs the node install script against the release, with any file replaced (null: not served), and the keys the tool pins in
+// the tool's keys/ folder (gpgKeys false: no verify.gpg).
+async function node({ keys = [signers.pinned], tarball = release.tarball, shasums = release.shasums, signature = release.signature, gpgKeys = true } = {}) {
   const files = { [`${NODE}/${TARBALL}`]: tarball, [`${NODE}/SHASUMS256.txt`]: shasums, [`${NODE}/SHASUMS256.txt.sig`]: signature };
-  return install(await nodeTool(keys), { VERSION: '26.13.1', ARCH: 'x64' }, await upstreamServing(files));
+  const script = await nodeTool(keys);
+  return install(script, { VERSION: '26.13.1', ARCH: 'x64', GPG_KEYS: gpgKeys ? join(dirname(script), 'keys') : '' }, await upstreamServing(files));
 }
 
 const failsWithoutInstalling = async (result, message) => {
@@ -185,6 +284,11 @@ test('node: a tarball listed in the signed SHASUMS256.txt is unpacked and its sh
   assert.equal(result.status, 0, result.stderr);
   assert.equal(execFileSync(join(result.dest, 'bin/node'), { encoding: 'utf8' }), 'v26.13.1\n');
   assert.equal(result.upstream, `sha256:${sha256(release.tarball)}\n`);
+  assert.deepEqual(result.verified, ['gpg', 'sha256']);
+});
+
+test('node: without verify.gpg, the signature check fails the build: it has no keys', async () => {
+  await failsWithoutInstalling(await node({ gpgKeys: false }), /verify-gpg: no keys: tool\.json has no verify\.gpg/);
 });
 
 test('node: a tarball other than the one the signed SHASUMS256.txt lists fails the build', async () => {
@@ -232,7 +336,12 @@ test('node: a tarball that the signed SHASUMS256.txt does not list fails the bui
 
 const PINNED = join(ROOT, 'tools/node/keys');
 const pinnedKeys = async () => (await readdir(PINNED)).filter((f) => f.endsWith('.asc')).map((f) => join(PINNED, f));
-const verifyGpg = (...args) => spawnSync(join(ROOT, 'build/verify-gpg'), args, { env: { ...process.env, HOME: work }, encoding: 'utf8' });
+// verify-gpg with only these keys in GPG_KEYS.
+async function verifyGpg(signature, file, keys) {
+  const dir = await mkdtemp(join(work, 'keys-'));
+  for (const key of keys) await cp(key, join(dir, basename(key)));
+  return spawnSync(join(ROOT, 'build/verify-gpg'), [signature, file], { env: { ...process.env, HOME: work, GPG_KEYS: dir, VERIFIED: join(work, 'verified') }, encoding: 'utf8' });
+}
 
 test('the pinned Node.js release keys are public keys, each in a file named by its primary key fingerprint', async () => {
   const keys = await pinnedKeys();
@@ -249,9 +358,9 @@ test('the real signature of Node.js 26.13.1 verifies with the pinned keys, and o
   const shasums = join(FIXTURES, 'node-v26.13.1/SHASUMS256.txt');
   const signature = join(FIXTURES, 'node-v26.13.1/SHASUMS256.txt.sig');
   const keys = await pinnedKeys();
-  assert.equal(verifyGpg(signature, shasums, ...keys).status, 0);
+  assert.equal((await verifyGpg(signature, shasums, keys)).status, 0);
   const changed = join(work, 'SHASUMS256.txt');
   await writeFile(changed, (await readFile(shasums, 'utf8')).replace(/^./, (c) => (c === '0' ? '1' : '0')));
-  assert.notEqual(verifyGpg(signature, changed, ...keys).status, 0);
-  assert.notEqual(verifyGpg(signature, shasums, ...keys.filter((k) => !k.includes('5BE8A3F6C8A5C01D'))).status, 0);
+  assert.notEqual((await verifyGpg(signature, changed, keys)).status, 0);
+  assert.notEqual((await verifyGpg(signature, shasums, keys.filter((k) => !k.includes('5BE8A3F6C8A5C01D')))).status, 0);
 });

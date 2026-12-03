@@ -79,6 +79,7 @@ export const record = (...items) => recordJson(items);
 // A tool definition, removing versions.
 export const toolDefinition = (removed = []) => ({
   source: { datasource: 'github-releases', packageName: 'example/tool' },
+  verify: { sha256: true },
   publish: { lines: { '*': { from: '1.0.0' } } },
   ...(removed.length && { removed: { versions: removed, reason: 'test' } }),
 });

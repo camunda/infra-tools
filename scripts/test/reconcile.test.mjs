@@ -4,8 +4,8 @@ import { latePlatforms, recordRun } from '../lib/reconcile.mjs';
 import { parseToolDefinition } from '../lib/tool-definition.mjs';
 import { recordItem } from './record-item.mjs';
 
-const node = parseToolDefinition('node', { source: { datasource: 'node-version' }, publish: { lines: { 26: { from: '26.11.1' } } } });
-const maven = parseToolDefinition('maven', { source: { datasource: 'maven' }, publish: { lines: { 3.9: { from: '3.9.16' } } }, install: { addToPath: 'bin' } });
+const node = parseToolDefinition('node', { source: { datasource: 'node-version' }, verify: { sha256: true }, publish: { lines: { 26: { from: '26.11.1' } } } });
+const maven = parseToolDefinition('maven', { source: { datasource: 'maven' }, verify: { sha256: true }, publish: { lines: { 3.9: { from: '3.9.16' } } }, install: { addToPath: 'bin' } });
 const now = '2026-10-14T00:00:00.000Z';
 
 // What a build job of the run pushed (scripts/build.mjs --record).
