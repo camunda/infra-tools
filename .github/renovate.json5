@@ -88,10 +88,11 @@
       automerge: true,
     },
     {
+      // The family preset names the dependency after the release family. Its only use here is validate-title.
       // Tests: lint.yml jobs `Lint` (accepts a valid title) and `Validate PR title rejects` (rejects an invalid one), see TESTING.md.
-      description: "Automerge: validate-title action patch/minor updates",
+      description: "Automerge: pull-request family (validate-title) patch/minor updates",
       matchUpdateTypes: ["patch", "minor"],
-      matchPackageNames: ["camunda/infra-global-github-actions/teams/infra/pull-request/validate-title"],
+      matchDepNames: ["camunda/infra-global-github-actions/pull-request"],
       addLabels: ["automerge"],
       automerge: true,
     },
