@@ -88,6 +88,14 @@
       automerge: true,
     },
     {
+      // Tests: lint.yml jobs `Lint` (accepts a valid title) and `Validate PR title rejects` (rejects an invalid one), see TESTING.md.
+      description: "Automerge: validate-title action patch/minor updates",
+      matchUpdateTypes: ["patch", "minor"],
+      matchPackageNames: ["camunda/infra-global-github-actions/teams/infra/pull-request/validate-title"],
+      addLabels: ["automerge"],
+      automerge: true,
+    },
+    {
       description: "Automerge: infra-global-github-actions digest updates",
       matchUpdateTypes: ["digest"],
       matchDepNames: ["camunda/infra-global-github-actions"],

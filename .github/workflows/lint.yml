@@ -41,6 +41,34 @@ jobs:
       if: github.event_name == 'pull_request'
       uses: camunda/infra-global-github-actions/teams/infra/pull-request/validate-title@405ecc95af077cd030bfe3249511e802fd9e4585 # pull-request-1.1.3
 
+  # Test of the validate-title action above: the pass path runs on every PR in the lint job, this proves the action still
+  # rejects. A subject-pattern no title matches makes any PR title invalid, so the action must fail on this PR.
+  validate-title-rejects:
+    name: Validate PR title rejects
+    if: github.event_name == 'pull_request'
+    permissions:
+      contents: read
+      pull-requests: read # validate-title reads the PR title and commits
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+    - name: Validate PR title against a pattern nothing matches
+      id: validate
+      continue-on-error: true
+      uses: camunda/infra-global-github-actions/teams/infra/pull-request/validate-title@405ecc95af077cd030bfe3249511e802fd9e4585 # pull-request-1.1.3
+      with:
+        subject-pattern: '^$'
+
+    - name: Assert the action rejected the title
+      env:
+        OUTCOME: ${{ steps.validate.outcome }}
+      run: |
+        if [ "$OUTCOME" != "failure" ]; then
+          echo "::error::validate-title accepted a title that cannot match the subject pattern (outcome: ${OUTCOME})."
+          exit 1
+        fi
+        echo "validate-title rejected the title, as expected."
+
   zizmor:
     name: Zizmor
     permissions:
@@ -65,6 +93,7 @@ jobs:
     permissions: {}
     needs:
     - lint
+    - validate-title-rejects
     - zizmor
     runs-on: ubuntu-latest
     timeout-minutes: 5
