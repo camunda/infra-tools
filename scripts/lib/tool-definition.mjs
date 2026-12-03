@@ -22,18 +22,13 @@ const DEFAULTS = {
   removed: { versions: [], reason: null },
 };
 
-// Parses and validates a tool definition; throws with the file and option at fault.
-export function parseToolDefinition(name, json) {
+// Parses and validates a tool definition; throws with the file and option at fault. validate: false only fills the defaults,
+// for a definition that passed its checks under other rules (a pull request's base, which the pull request can tighten).
+export function parseToolDefinition(name, json, { validate = true } = {}) {
   const where = `tools/${name}/tool.json`;
   const fail = (message) => {
     throw new Error(`${where}: ${message}`);
   };
-  for (const [block, options] of Object.entries(json)) {
-    if (!OPTIONS[block]) fail(`unknown block ${block}`);
-    for (const option of Object.keys(options ?? {})) {
-      if (!OPTIONS[block].includes(option)) fail(`unknown option ${block}.${option}`);
-    }
-  }
   const tool = {
     name,
     source: { packageName: name, ...json.source },
@@ -44,6 +39,13 @@ export function parseToolDefinition(name, json) {
     test: { ...DEFAULTS.test, ...json.test },
     removed: { ...DEFAULTS.removed, ...json.removed },
   };
+  if (!validate) return tool;
+  for (const [block, options] of Object.entries(json)) {
+    if (!OPTIONS[block]) fail(`unknown block ${block}`);
+    for (const option of Object.keys(options ?? {})) {
+      if (!OPTIONS[block].includes(option)) fail(`unknown option ${block}.${option}`);
+    }
+  }
   if (!tool.source.datasource) fail('missing source.datasource');
   if (!tool.publish.lines || !Object.keys(tool.publish.lines).length) fail('missing publish.lines');
   if (!json.verify) fail('missing verify: the checks install.sh runs on what it downloads (sha256, gpg, attestation), or none with the reason');
