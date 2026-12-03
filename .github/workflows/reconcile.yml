@@ -415,7 +415,8 @@ jobs:
     - commit
     if: ${{ !cancelled() && needs.commit.outputs.pushed == 'true' }}
     permissions:
-      contents: write # create the tool releases and their tags
+      contents: read
+      id-token: write # Vault OIDC/JWT auth
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -424,6 +425,29 @@ jobs:
       with:
         ref: ${{ needs.commit.outputs.sha }}
         persist-credentials: false
+
+    - name: Import Secrets
+      id: vault-secrets
+      uses: hashicorp/vault-action@892a26828f195e65540a40b4768ae4571f51ebfc # v4.0.0
+      with:
+        url: ${{ secrets.VAULT_ADDR }}
+        method: jwt
+        role: ${{ secrets.VAULT_JWT_ROLE }}
+        path: ${{ secrets.VAULT_JWT_PATH }}
+        jwtGithubAudience: ${{ secrets.VAULT_JWT_AUDIENCE }}
+        exportEnv: false # we rely on step outputs, no need for environment variables
+        secrets: |
+          secret/data/products/infra/ci/infra-releases RELEASES_APP_ID;
+          secret/data/products/infra/ci/infra-releases RELEASES_APP_KEY;
+
+    # The infra-releases App: the tag ruleset lets only it create tags.
+    - name: Generate a GitHub token
+      id: app-token
+      uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+      with:
+        app-id: ${{ steps.vault-secrets.outputs.RELEASES_APP_ID }}
+        private-key: ${{ steps.vault-secrets.outputs.RELEASES_APP_KEY }}
+        permission-contents: write # the tool releases and their tags
 
     # No npm package: publish.mjs loads none (PLAN.md A18), and no dependency cache in a job holding a write token.
     - name: Set up Node.js
@@ -442,7 +466,7 @@ jobs:
     # Tagged on the run's commit, which the tool images were built from; with the upstream project link of the run's plan.
     - name: Create the tool releases
       env:
-        GH_TOKEN: ${{ github.token }}
+        GH_TOKEN: ${{ steps.app-token.outputs.token }}
         REPOSITORY: ${{ github.repository }}
         BUILDS: ${{ needs.plan.outputs.builds }}
       run: |
