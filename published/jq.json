@@ -1,0 +1,30 @@
+[
+  {
+    "version": "1.8.2",
+    "line": "1",
+    "folderVersion": "1.8.2",
+    "revision": 1,
+    "tag": "jq-1.8.2-r1",
+    "cacheFolder": "jq",
+    "addToPath": "bin",
+    "platforms": {
+      "linux/amd64": {
+        "archFolder": "x64",
+        "manifest": "sha256:45e1ebe360ab7095f00edbae7933729f902c1292d672ed6c9e011574f8328469",
+        "digest": "sha256:8fa3baceba808b8deebc0eeda68adcb845ab8d8e8a24528f28bb034077b2b0a0",
+        "size": 1029914,
+        "mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+        "upstream": "sha256:b1c22172dd303f3be49e935aa56aa48a8b7a46e0bc838b4997d3bb451495870f"
+      },
+      "linux/arm64": {
+        "archFolder": "arm64",
+        "manifest": "sha256:f800d7959d5a0d445746296173efa257c40d4682260c2a1d35997594bc3163dd",
+        "digest": "sha256:c1f2546cd9d34c9e138dd584f260cc555bcb38b074cfe4a1ae6c19a832d269f6",
+        "size": 833834,
+        "mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+        "upstream": "sha256:8b85c817833814ddca00a144c33705546355afccf0cf39b188f3cdb48b852309"
+      }
+    },
+    "publishedAt": "2026-12-03T08:27:53.398Z"
+  }
+]
