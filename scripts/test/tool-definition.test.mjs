@@ -69,6 +69,12 @@ test('verify states the checks of what install.sh downloads, the checksum always
   bad({ sha256: true, attestation: { identity, issuer: 'x' } }, 'unknown option verify.attestation.issuer');
 });
 
+test('a definition read without validation, a pull request\'s base, only gets its defaults', () => {
+  const base = parseToolDefinition('jq', { source: { datasource: 'github-releases' }, publish: { lines }, install: { addToPath: 'bin' }, retired: [] }, { validate: false });
+  assert.deepEqual(base.install, { cacheFolder: 'jq', archFolders: { amd64: 'x64', arm64: 'arm64' }, addToPath: 'bin' });
+  assert.deepEqual(base.verify, {});
+});
+
 test('install options are checked', () => {
   const source = { datasource: 'github-releases' };
   rejects({ source, verify, publish: { lines }, install: { archFolders: { amd64: 'x64' } } }, 'tools/jq/tool.json: install.archFolders needs a folder for amd64 and arm64');

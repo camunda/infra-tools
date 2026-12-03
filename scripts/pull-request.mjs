@@ -46,7 +46,9 @@ for (const name of names) {
   } catch {
     continue; // a tool new in this PR
   }
-  baseTools[name] = parseToolDefinition(name, JSON.parse(json));
+  // Checked when it merged: the PR's rules can be stricter (a new required option), and only its install block and revisions
+  // are compared.
+  baseTools[name] = parseToolDefinition(name, JSON.parse(json), { validate: false });
 }
 
 // The latest published release's tools.json. A rerun of an older run keeps its base, which can predate that release: its
