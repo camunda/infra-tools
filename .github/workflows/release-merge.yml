@@ -48,7 +48,7 @@ jobs:
         permission-contents: write # the squash merge GitHub makes on auto-merge
         permission-pull-requests: write # enable auto-merge on the release PR
 
-    # The release PR of the run's branch (main; refactor-architecture on a manual run during its release tests, PLAN.md R1):
+    # The release PR of the run's branch (main):
     # opened by the Releases App (APP, the login of the token's App) from release-please's branch of this repository (HEAD:
     # its component is the package-name of .github/config/release-please-config.json), labelled autorelease: pending; one
     # labelled no-merge is left alone. A release PR that changes any file but
