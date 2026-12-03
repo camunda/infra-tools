@@ -55,10 +55,9 @@ env:
 jobs:
   prepare:
     name: Prepare the release
-    # Only main releases: a manual run on another branch would publish with its unreviewed scripts. The one place that allows
-    # another branch; every other job needs this one.
-    # TEST WINDOW: remove before merge (refactor-architecture during its release tests, PLAN.md R1–R10).
-    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/refactor-architecture'
+    # Only main releases: a manual run on another branch would publish with its unreviewed scripts. The one branch check;
+    # every other job needs this one.
+    if: github.ref == 'refs/heads/main'
     permissions:
       contents: read
       id-token: write # Vault OIDC/JWT auth, and the OIDC login to the mirrors' clouds
@@ -104,7 +103,7 @@ jobs:
         permission-pull-requests: write # release PR labels
 
     # Called directly, not through the shared release action, which exposes neither skip input. target-branch: the branch of the
-    # run, so a manual run on refactor-architecture releases its own release PR.
+    # run, which the prepare job limits to main.
     - name: Create the draft release
       uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
       with:
