@@ -100,10 +100,10 @@ The logic lives in this repository's scripts, not in shared actions.
 | node | `SHASUMS256.txt` | `SHASUMS256.txt.sig` (detached), Node.js release keys pinned in `tools/node/keys/` |
 | java (Adoptium) | API `package.checksum` (sha256) | `.sig`, Adoptium GPG key (to verify) |
 | maven | `.sha512` (downloads.apache.org, older versions on archive.apache.org; Central has `.sha1` only) | `.asc` on Central, Apache KEYS; the builder image needs `gpgv` |
-| jq | `sha256sum.txt` | none with a key; keyless Sigstore provenance from 1.8.2 on, not checked yet |
+| jq | `sha256sum.txt` | none with a key; keyless Sigstore attestation from 1.8.2 on, checked with cosign (`verify.attestation`) |
 | gcloud | none known (to verify) | none known |
 
-Keys are pinned in the repository. A tool with neither checksum nor signature carries an accepted-risk note in its `tool.json`.
+Keys and signing workflows are pinned in the repository. Each `tool.json` declares its checks (`verify`); a tool with neither checksum nor signature says why in `verify.none`.
 
 ### Two repositories
 
@@ -136,7 +136,7 @@ The contract between them is the index and statement format (`infra-tools-index/
 | A16 | Admins of the KMS key's project can grant themselves signer rights, undetected (no alert, M4). | Small group, existing project. | Revisit an `AsymmetricSign` audit alert if the group grows. |
 | A17 | A file removed from Pages stays served for about 10 minutes (CDN `max-age=600`, observed on `camunda/infra-github-demo`). | Renovate data only. | None needed. |
 | A18 | Compromised npm code in a reconciler job could read the run's `ACTIONS_RUNTIME_TOKEN` and upload forged build artifacts that the record job turns into records. | npm runs only in the plan jobs, without install scripts, 3 days after a release; the commit job checks the layout against `tool.json`. | Keep npm out of every other job. |
-| A19 | The jq tool is checked by its same-origin `sha256sum.txt` only; its keyless Sigstore provenance (1.8.2 and later) is not verified. | Integrity of the download only, as A7. | Verify it with cosign once a trust root is in the builder image. |
+| A19 | The jq attestation check takes Sigstore's trust root from its TUF repository at each build: while it is unreachable, jq builds fail. | A tool failure, retried by the next run. | Commit the trust root if outages hurt (ADR 0014). |
 
 ## ADR changes
 
@@ -262,7 +262,7 @@ Agents never write to `refactor-architecture` concurrently. Each builder works i
 
 - Public Pages from a private repository: validated on `camunda/infra-github-demo` (2026-12-02): `public: true` accepted, file served anonymously at `https://camunda.github.io/infra-github-demo/`, then restored; the private site address changed on the way back.
 - release-please behavior after a release PR is reverted and its draft deleted (D8).
-- jq signature (in scope); Adoptium and Maven signatures and a machine-readable checksum for gcloud (when they are onboarded again).
+- Adoptium and Maven signatures and a machine-readable checksum for gcloud (when they are onboarded again).
 - Source of the public keys the `sign` job uses to verify the previous statement (a copy in `camunda/infra-tools`, checked in CI against the action's `keys/`).
 - Agreement of the `infra-global-github-actions` owners to P1–P8, and its current rulesets and bypass actors.
 - Renovate: whether a regex manager can match selector lines inside the action step (`matchStringsStrategy: "recursive"`), and versioning per tool.

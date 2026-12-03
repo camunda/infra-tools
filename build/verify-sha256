@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Usage: verify-sha256 <file> <sha256>
 # Checks <file> against the sha256 upstream published for it; fails when they differ. On success, records sha256:<hex> as the
-# upstream digest of the build in the file named by UPSTREAM (install-tool sets it).
+# upstream digest of the build in the file named by UPSTREAM, and the check in VERIFIED (install-tool sets both).
 set -euo pipefail
 file="${1:?usage: verify-sha256 <file> <sha256>}"
 expected="${2-}"
@@ -15,3 +15,4 @@ if [[ "${actual}" != "${expected}" ]]; then
   exit 1
 fi
 echo "sha256:${actual}" >"${UPSTREAM:?}"
+echo sha256 >>"${VERIFIED:?}"

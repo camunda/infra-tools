@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# Usage: verify-attestation <file> <bundle url> <asset name>
+# Checks <file>, the release asset <asset name>, against upstream's keyless Sigstore attestation, the bundle at <bundle url>: a
+# SLSA provenance signed in GitHub Actions by the workflow ATTESTATION_IDENTITY names, the tool's verify.attestation.identity for
+# this version, that lists <asset name> with the sha256 of <file>; cosign checks the signature and the digest, the name is
+# checked here (a bundle lists every asset of the release: another platform's binary would match by digest alone). cosign takes
+# Sigstore's trust root from its TUF repository at each build. A version before verify.attestation.from (ATTESTATION_FROM) is not
+# checked and nothing is downloaded; without verify.attestation, fails. install-tool sets both. On success, records the check in
+# VERIFIED.
+set -euo pipefail
+file="${1:?usage: verify-attestation <file> <bundle url> <asset name>}"
+url="${2:?usage: verify-attestation <file> <bundle url> <asset name>}"
+name="${3:?usage: verify-attestation <file> <bundle url> <asset name>}"
+if [[ -z "${ATTESTATION_IDENTITY-}" ]]; then
+  if [[ -z "${ATTESTATION_FROM-}" ]]; then
+    echo "verify-attestation: no signer: tool.json has no verify.attestation" >&2
+    exit 1
+  fi
+  echo "verify-attestation: ${file}: not checked, ${VERSION-this version} is before verify.attestation.from ${ATTESTATION_FROM}" >&2
+  exit 0
+fi
+work="$(mktemp -d)"
+trap 'rm -rf "${work}"' EXIT
+download "${url}" "${work}/bundle.json"
+if ! HOME="${work}" cosign verify-blob-attestation --bundle "${work}/bundle.json" --type https://slsa.dev/provenance/v1 \
+  --certificate-identity "${ATTESTATION_IDENTITY}" --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  "${file}" >"${work}/out" 2>&1; then
+  # cosign prints the cause twice: its first Error line is enough.
+  echo "verify-attestation: ${file}: $(grep -m 1 '^Error' "${work}/out" || tail -n 1 "${work}/out")" >&2
+  exit 1
+fi
+digest="$(sha256sum "${file}" | cut -d' ' -f1)"
+if ! jq -e --arg name "${name}" --arg digest "${digest}" \
+  '.dsseEnvelope.payload | @base64d | fromjson | any(.subject[]; .name == $name and .digest.sha256 == $digest)' \
+  "${work}/bundle.json" >/dev/null; then
+  echo "verify-attestation: ${file}: the attestation does not list ${name} with sha256 ${digest}" >&2
+  exit 1
+fi
+echo attestation >>"${VERIFIED:?}"

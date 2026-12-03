@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { layoutPlatforms, pushOciLayout, reusedManifests } from './oci-layout.mjs';
 import { recordItem, sameLayout } from './record.mjs';
-import { lineFor, PLATFORMS, revisionOf } from './tool-definition.mjs';
+import { checksOf, lineFor, PLATFORMS, revisionOf } from './tool-definition.mjs';
 import { compareVersions, folderVersion, tagFor } from './versions.mjs';
 
 // Throws when the tool definition does not publish the version: removed, in no line, or neither pinned (versions, revisions)
@@ -23,6 +23,7 @@ export function buildTarget(tool, version, { recorded, revision: planned } = {})
     ({ line: key, revision } = recorded);
   }
   const { cacheFolder, archFolders } = tool.install;
+  const checks = checksOf(tool, version);
   return {
     tool: tool.name,
     version,
@@ -36,6 +37,9 @@ export function buildTarget(tool, version, { recorded, revision: planned } = {})
       CACHE_FOLDER: cacheFolder,
       ARCH_FOLDERS: Object.entries(archFolders).map(([arch, folder]) => `${arch}=${folder}`).join(' '),
       TEST_PACKAGES: tool.test.packages.join(' '),
+      VERIFY: checks.join(' '),
+      ATTESTATION_IDENTITY: checks.includes('attestation') ? tool.verify.attestation.identity.replaceAll('{version}', version) : '',
+      ATTESTATION_FROM: tool.verify.attestation?.from ?? '',
     },
   };
 }

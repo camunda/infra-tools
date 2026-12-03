@@ -14,8 +14,8 @@ import { recordItem } from './record-item.mjs';
 const CHECK = fileURLToPath(new URL('../check-records.sh', import.meta.url));
 
 const definitions = {
-  node: { source: { datasource: 'node-version' }, publish: { lines: { 26: { from: '26.13.1' } } } },
-  jq: { source: { datasource: 'github-releases' }, publish: { lines: { 1: { from: '1.8.2' } } }, install: { addToPath: 'bin' } },
+  node: { source: { datasource: 'node-version' }, verify: { sha256: true }, publish: { lines: { 26: { from: '26.13.1' } } } },
+  jq: { source: { datasource: 'github-releases' }, verify: { sha256: true }, publish: { lines: { 1: { from: '1.8.2' } } }, install: { addToPath: 'bin' } },
 };
 const node = parseToolDefinition('node', definitions.node);
 const jq = parseToolDefinition('jq', definitions.jq);

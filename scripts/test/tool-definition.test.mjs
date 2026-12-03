@@ -2,16 +2,20 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { parseToolDefinition } from '../lib/tool-definition.mjs';
 
-test('a tool definition keeps its three blocks and fills the defaults', () => {
+const verify = { sha256: true };
+
+test('a tool definition keeps its blocks and fills the defaults', () => {
   const maven = parseToolDefinition('maven', {
     source: { datasource: 'maven', packageName: 'org.apache.maven:apache-maven', versioning: 'semver' },
     publish: { lines: { 3.9: { from: '3.9.16' } } },
+    verify,
     install: { addToPath: 'bin' },
   });
   assert.deepEqual(maven, {
     name: 'maven',
     source: { datasource: 'maven', packageName: 'org.apache.maven:apache-maven', versioning: 'semver' },
     publish: { minAge: '1 day', lines: { 3.9: { from: '3.9.16' } } },
+    verify: { sha256: true },
     install: { cacheFolder: 'maven', archFolders: { amd64: 'x64', arm64: 'arm64' }, addToPath: 'bin' },
     test: { packages: [] },
     removed: { versions: [], reason: null },
@@ -19,7 +23,7 @@ test('a tool definition keeps its three blocks and fills the defaults', () => {
 });
 
 test('a tool-cache tool has no addToPath and the package name defaults to the tool name', () => {
-  const node = parseToolDefinition('node', { source: { datasource: 'node-version' }, publish: { lines: { '*': { from: '26.0.0' } } } });
+  const node = parseToolDefinition('node', { source: { datasource: 'node-version' }, verify, publish: { lines: { '*': { from: '26.0.0' } } } });
   assert.equal(node.source.packageName, 'node');
   assert.equal(node.install.addToPath, null);
 });
@@ -28,52 +32,81 @@ const rejects = (json, message) => assert.throws(() => parseToolDefinition('jq',
 const lines = { '*': { from: '1.8.2' } };
 
 test('unknown blocks and options are rejected, required options are checked', () => {
-  rejects({ source: { datasource: 'github-releases' }, publish: { lines }, build: {} }, 'tools/jq/tool.json: unknown block build');
-  rejects({ source: { datasource: 'github-releases', from: '1.8.2' }, publish: { lines } }, 'tools/jq/tool.json: unknown option source.from');
-  rejects({ source: { datasource: 'github-releases' }, publish: { lines, startVersion: '1.8.2' } }, 'tools/jq/tool.json: unknown option publish.startVersion');
+  rejects({ source: { datasource: 'github-releases' }, verify, publish: { lines }, build: {} }, 'tools/jq/tool.json: unknown block build');
+  rejects({ source: { datasource: 'github-releases', from: '1.8.2' }, verify, publish: { lines } }, 'tools/jq/tool.json: unknown option source.from');
+  rejects({ source: { datasource: 'github-releases' }, verify, publish: { lines, startVersion: '1.8.2' } }, 'tools/jq/tool.json: unknown option publish.startVersion');
   rejects({ publish: { lines } }, 'tools/jq/tool.json: missing source.datasource');
   rejects({ source: { datasource: 'github-releases' } }, 'tools/jq/tool.json: missing publish.lines');
-  rejects({ source: { datasource: 'github-releases' }, publish: { lines: {} } }, 'tools/jq/tool.json: missing publish.lines');
+  rejects({ source: { datasource: 'github-releases' }, verify, publish: { lines: {} } }, 'tools/jq/tool.json: missing publish.lines');
+});
+
+test('verify states the checks of what install.sh downloads, the checksum always, or none with the reason', () => {
+  const source = { datasource: 'github-releases' };
+  const identity = 'https://github.com/jqlang/jq/.github/workflows/ci.yml@refs/tags/jq-{version}';
+  const jq = (checks) => parseToolDefinition('jq', { source, publish: { lines }, verify: checks }).verify;
+  const bad = (checks, message) => rejects({ source, publish: { lines }, verify: checks }, `tools/jq/tool.json: ${message}`);
+  assert.deepEqual(jq({ sha256: true, gpg: true, attestation: { from: '1.8.2', identity } }), { sha256: true, gpg: true, attestation: { from: '1.8.2', identity } });
+  assert.deepEqual(jq({ none: 'upstream publishes no checksum or signature' }), { none: 'upstream publishes no checksum or signature' });
+  rejects({ source, publish: { lines } }, 'tools/jq/tool.json: missing verify: the checks install.sh runs on what it downloads (sha256, gpg, attestation), or none with the reason');
+  const checksum = "verify.sha256 is true: upstream's checksum is always checked; without one, verify.none with the reason";
+  bad({}, checksum);
+  bad({ gpg: true }, checksum);
+  bad({ attestation: { identity } }, checksum);
+  bad({ sha256: 'sha256sum.txt' }, checksum);
+  bad({ sha512: true }, 'unknown option verify.sha512');
+  bad({ none: '' }, 'verify.none is the reason upstream offers nothing to check');
+  bad({ none: 'no checksum', sha256: true }, 'verify.none goes alone: it says no check is possible');
+  bad({ sha256: true, gpg: { keys: '../keys' } }, "verify.gpg is true: the keys are the armored keys in the tool's keys/ folder (*.asc)");
+  bad({ sha256: true, attestation: 'jq-attestation.json' }, 'verify.attestation is an object');
+  const signer = 'verify.attestation.identity is the workflow that signs, https://github.com/<owner>/<repo>/<workflow path>@<ref>, its ref holding {version} (e.g. @refs/tags/v{version})';
+  bad({ sha256: true, attestation: { from: '1.8.2' } }, signer);
+  bad({ sha256: true, attestation: { identity: 'https://github.com/jqlang/' } }, signer);
+  bad({ sha256: true, attestation: { identity: 'https://gitlab.com/jqlang/jq/ci.yml@refs/tags/jq-{version}' } }, signer);
+  // A signature from a branch is not tied to a version: an older attested binary would pass for a newer one.
+  bad({ sha256: true, attestation: { identity: 'https://github.com/jqlang/jq/.github/workflows/ci.yml@refs/heads/main' } }, signer);
+  bad({ sha256: true, attestation: { identity: 'https://github.com/jqlang/{version}/.github/workflows/ci.yml@refs/heads/main' } }, signer);
+  bad({ sha256: true, attestation: { identity, from: 1.8 } }, 'verify.attestation.from is a version string');
+  bad({ sha256: true, attestation: { identity, issuer: 'x' } }, 'unknown option verify.attestation.issuer');
 });
 
 test('install options are checked', () => {
   const source = { datasource: 'github-releases' };
-  rejects({ source, publish: { lines }, install: { archFolders: { amd64: 'x64' } } }, 'tools/jq/tool.json: install.archFolders needs a folder for amd64 and arm64');
-  rejects({ source, publish: { lines }, install: { addToPath: true } }, 'tools/jq/tool.json: install.addToPath is a folder name');
-  rejects({ source, publish: { lines, minAge: 'soon' } }, 'tools/jq/tool.json: publish.minAge: invalid duration soon (e.g. "1 day", "6 hours")');
-  rejects({ source, publish: { lines, minAge: 1 } }, 'tools/jq/tool.json: publish.minAge is a duration string (e.g. "1 day")');
+  rejects({ source, verify, publish: { lines }, install: { archFolders: { amd64: 'x64' } } }, 'tools/jq/tool.json: install.archFolders needs a folder for amd64 and arm64');
+  rejects({ source, verify, publish: { lines }, install: { addToPath: true } }, 'tools/jq/tool.json: install.addToPath is a folder name');
+  rejects({ source, verify, publish: { lines, minAge: 'soon' } }, 'tools/jq/tool.json: publish.minAge: invalid duration soon (e.g. "1 day", "6 hours")');
+  rejects({ source, verify, publish: { lines, minAge: 1 } }, 'tools/jq/tool.json: publish.minAge is a duration string (e.g. "1 day")');
 });
 
 test('a tool-cache tool names its setup-* action and version input for the usage snippet; a plain tool has none', () => {
   const setup = { action: 'actions/setup-java', versionInput: 'java-version', with: { distribution: 'temurin' } };
-  const java = parseToolDefinition('java', { source: { datasource: 'java-version' }, publish: { lines: { 21: { from: '21.0.12' } } }, setup });
+  const java = parseToolDefinition('java', { source: { datasource: 'java-version' }, verify, publish: { lines: { 21: { from: '21.0.12' } } }, setup });
   assert.deepEqual(java.setup, setup);
-  assert.deepEqual(parseToolDefinition('node', { source: { datasource: 'node-version' }, publish: { lines }, setup: { action: 'actions/setup-node', versionInput: 'node-version' } }).setup, {
+  assert.deepEqual(parseToolDefinition('node', { source: { datasource: 'node-version' }, verify, publish: { lines }, setup: { action: 'actions/setup-node', versionInput: 'node-version' } }).setup, {
     action: 'actions/setup-node',
     versionInput: 'node-version',
     with: {},
   });
   const source = { datasource: 'github-releases' };
-  rejects({ source, publish: { lines }, setup: { action: 'actions/setup-jq' } }, 'tools/jq/tool.json: setup needs action and versionInput');
-  rejects({ source, publish: { lines }, setup: { action: 'actions/setup-jq', versionInput: 'version', with: { cache: true } } }, 'tools/jq/tool.json: setup.with maps inputs to strings');
-  rejects({ source, publish: { lines }, setup: { action: 'actions/setup-jq', versionInput: 'version', with: 'cache' } }, 'tools/jq/tool.json: setup.with maps inputs to strings');
-  rejects({ source, publish: { lines }, setup: { action: 'actions/setup-jq', versionInput: 'version', with: null } }, 'tools/jq/tool.json: setup.with maps inputs to strings');
-  rejects({ source, publish: { lines }, setup: { action: 'actions/setup-jq', versionInput: 'version', uses: 'x' } }, 'tools/jq/tool.json: unknown option setup.uses');
-  rejects({ source, publish: { lines }, install: { addToPath: 'bin' }, setup: { action: 'actions/setup-jq', versionInput: 'version' } }, 'tools/jq/tool.json: setup is for tool-cache tools; a plain tool (install.addToPath) is ready to use');
+  rejects({ source, verify, publish: { lines }, setup: { action: 'actions/setup-jq' } }, 'tools/jq/tool.json: setup needs action and versionInput');
+  rejects({ source, verify, publish: { lines }, setup: { action: 'actions/setup-jq', versionInput: 'version', with: { cache: true } } }, 'tools/jq/tool.json: setup.with maps inputs to strings');
+  rejects({ source, verify, publish: { lines }, setup: { action: 'actions/setup-jq', versionInput: 'version', with: 'cache' } }, 'tools/jq/tool.json: setup.with maps inputs to strings');
+  rejects({ source, verify, publish: { lines }, setup: { action: 'actions/setup-jq', versionInput: 'version', with: null } }, 'tools/jq/tool.json: setup.with maps inputs to strings');
+  rejects({ source, verify, publish: { lines }, setup: { action: 'actions/setup-jq', versionInput: 'version', uses: 'x' } }, 'tools/jq/tool.json: unknown option setup.uses');
+  rejects({ source, verify, publish: { lines }, install: { addToPath: 'bin' }, setup: { action: 'actions/setup-jq', versionInput: 'version' } }, 'tools/jq/tool.json: setup is for tool-cache tools; a plain tool (install.addToPath) is ready to use');
 });
 
 test('a tool lists the apt packages its test needs on top of the Ubuntu image', () => {
-  const maven = parseToolDefinition('maven', { source: { datasource: 'maven' }, publish: { lines }, install: { addToPath: 'bin' }, test: { packages: ['openjdk-21-jre-headless'] } });
+  const maven = parseToolDefinition('maven', { source: { datasource: 'maven' }, verify, publish: { lines }, install: { addToPath: 'bin' }, test: { packages: ['openjdk-21-jre-headless'] } });
   assert.deepEqual(maven.test, { packages: ['openjdk-21-jre-headless'] });
   const source = { datasource: 'github-releases' };
-  rejects({ source, publish: { lines }, test: { packages: 'libatomic1' } }, 'tools/jq/tool.json: test.packages is a list of apt package names');
-  rejects({ source, publish: { lines }, test: { packages: ['libatomic1 curl'] } }, 'tools/jq/tool.json: test.packages is a list of apt package names');
-  rejects({ source, publish: { lines }, test: { packages: ['$(curl x)'] } }, 'tools/jq/tool.json: test.packages is a list of apt package names');
-  rejects({ source, publish: { lines }, test: { script: 'test.sh' } }, 'tools/jq/tool.json: unknown option test.script');
+  rejects({ source, verify, publish: { lines }, test: { packages: 'libatomic1' } }, 'tools/jq/tool.json: test.packages is a list of apt package names');
+  rejects({ source, verify, publish: { lines }, test: { packages: ['libatomic1 curl'] } }, 'tools/jq/tool.json: test.packages is a list of apt package names');
+  rejects({ source, verify, publish: { lines }, test: { packages: ['$(curl x)'] } }, 'tools/jq/tool.json: test.packages is a list of apt package names');
+  rejects({ source, verify, publish: { lines }, test: { script: 'test.sh' } }, 'tools/jq/tool.json: unknown option test.script');
 });
 
 test('version lines are validated', () => {
-  const java = (lines) => parseToolDefinition('java', { source: { datasource: 'java-version' }, publish: { lines } });
+  const java = (lines) => parseToolDefinition('java', { source: { datasource: 'java-version' }, verify, publish: { lines } });
   const bad = (lines, message) => assert.throws(() => java(lines), { message: `tools/java/tool.json: ${message}` });
   bad({ '21.x': { from: '21.0.1' } }, 'publish.lines.21.x: a line is a major ("21"), a minor ("1.25") or "*"');
   bad({ 21: {} }, 'publish.lines.21: empty line; delete it, or set from, versions or revisions');
@@ -108,7 +141,7 @@ test('version lines are validated', () => {
 });
 
 test('removed lists the versions never built, in a line or not, with the reason', () => {
-  const java = (removed) => parseToolDefinition('java', { source: { datasource: 'java-version' }, publish: { lines: { 21: { from: '21.0.12' } } }, removed });
+  const java = (removed) => parseToolDefinition('java', { source: { datasource: 'java-version' }, verify, publish: { lines: { 21: { from: '21.0.12' } } }, removed });
   const bad = (removed, message) => assert.throws(() => java(removed), { message: `tools/java/tool.json: ${message}` });
   assert.deepEqual(java({ versions: ['21.0.13+5', '17.0.18+8'], reason: '21.0.13+5: withdrawn upstream; 17: end of life' }).removed, {
     versions: ['21.0.13+5', '17.0.18+8'],

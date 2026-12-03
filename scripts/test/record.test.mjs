@@ -6,9 +6,10 @@ import { mergeRecord, recordItem, sameLayout } from '../lib/record.mjs';
 import { parseToolDefinition } from '../lib/tool-definition.mjs';
 import { recordItem as recorded } from './record-item.mjs';
 
-const node = parseToolDefinition('node', { source: { datasource: 'node-version' }, publish: { lines: { 26: { from: '26.11.1' } } } });
+const node = parseToolDefinition('node', { source: { datasource: 'node-version' }, verify: { sha256: true }, publish: { lines: { 26: { from: '26.11.1' } } } });
 const java = parseToolDefinition('java', {
   source: { datasource: 'java-version' },
+  verify: { sha256: true },
   publish: { lines: { 21: { from: '21.0.12' } } },
   install: { cacheFolder: 'Java_Temurin-Hotspot_jdk', archFolders: { amd64: 'x64', arm64: 'aarch64' } },
 });
@@ -66,6 +67,6 @@ test('merging adds new versions and higher revisions, and leaves recorded revisi
 test('a record item has the layout of the tool definition until its install block changes', () => {
   const item = recorded(java, '21.0.12+8', 1, '21');
   assert.equal(sameLayout(java, item), true);
-  const relocated = parseToolDefinition('java', { source: { datasource: 'java-version' }, publish: { lines: { 21: { from: '21.0.12' } } }, install: { cacheFolder: 'Java_Temurin-Hotspot_jdk' } });
+  const relocated = parseToolDefinition('java', { source: { datasource: 'java-version' }, verify: { sha256: true }, publish: { lines: { 21: { from: '21.0.12' } } }, install: { cacheFolder: 'Java_Temurin-Hotspot_jdk' } });
   assert.equal(sameLayout(relocated, item), false, 'arm64 folder aarch64 → arm64');
 });

@@ -1,21 +1,27 @@
 #!/usr/bin/env bash
-# Usage: verify-gpg <signature> <file> <key.asc>...
+# Usage: verify-gpg <signature> <file>
 # Checks that <signature>, a detached OpenPGP signature of <file>, is valid and made by one of the ASCII-armored public keys
-# given, which are the only keys trusted (no keyring of the machine, no key server). Fails on a bad, missing or inline signature
-# and on an unknown, expired or revoked key.
+# (*.asc) in the folder GPG_KEYS, the tool's keys/ folder when its tool.json has verify.gpg (install-tool sets it), which are the only keys trusted (no keyring
+# of the machine, no key server). Fails on a bad, missing or inline signature and on an unknown, expired or revoked key. On
+# success, records the check in VERIFIED.
 set -euo pipefail
 export LC_ALL=C
-signature="${1:?usage: verify-gpg <signature> <file> <key.asc>...}"
-file="${2:?usage: verify-gpg <signature> <file> <key.asc>...}"
-shift 2
-if (($# == 0)); then
-  echo "verify-gpg: no key given" >&2
+signature="${1:?usage: verify-gpg <signature> <file>}"
+file="${2:?usage: verify-gpg <signature> <file>}"
+if [[ -z "${GPG_KEYS-}" ]]; then
+  echo "verify-gpg: no keys: tool.json has no verify.gpg" >&2
+  exit 1
+fi
+shopt -s nullglob
+keys=("${GPG_KEYS}"/*.asc)
+if ((${#keys[@]} == 0)); then
+  echo "verify-gpg: no key (*.asc) in ${GPG_KEYS}" >&2
   exit 1
 fi
 home="$(mktemp -d)"
 trap 'rm -rf "${home}"' EXIT
 # gpgv reads binary keyrings only.
-cat "$@" | gpg --homedir "${home}" --batch --dearmor >"${home}/keyring.gpg"
+cat "${keys[@]}" | gpg --homedir "${home}" --batch --dearmor >"${home}/keyring.gpg"
 if ! status="$(gpgv --homedir "${home}" --keyring "${home}/keyring.gpg" --status-fd 1 "${signature}" "${file}" 2>"${home}/stderr")"; then
   echo "verify-gpg: ${file}: $(tail -n 3 "${home}/stderr" | tr '\n' ' ')" >&2
   exit 1
@@ -25,3 +31,4 @@ if grep -Eq '^\[GNUPG:\] (EXPKEYSIG|REVKEYSIG|EXPSIG) ' <<<"${status}"; then
   echo "verify-gpg: ${file}: ${signature} is made by an expired or revoked key" >&2
   exit 1
 fi
+echo gpg >>"${VERIFIED:?}"

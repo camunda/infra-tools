@@ -6,12 +6,13 @@ import { recordItem } from './record-item.mjs';
 
 const java = parseToolDefinition('java', {
   source: { datasource: 'java-version' },
+  verify: { sha256: true },
   publish: { lines: { 21: { from: '21.0.13' } } },
   install: { cacheFolder: 'Java_Temurin-Hotspot_jdk', archFolders: { amd64: 'x64', arm64: 'aarch64' } },
   setup: { action: 'actions/setup-java', versionInput: 'java-version', with: { distribution: 'temurin' } },
 });
-const maven = parseToolDefinition('maven', { source: { datasource: 'maven' }, publish: { lines: { 3.9: { from: '3.9.16' } } }, install: { addToPath: 'bin' } });
-const node = parseToolDefinition('node', { source: { datasource: 'node-version' }, publish: { lines: { 26: { from: '26.13.1' } } } });
+const maven = parseToolDefinition('maven', { source: { datasource: 'maven' }, verify: { sha256: true }, publish: { lines: { 3.9: { from: '3.9.16' } } }, install: { addToPath: 'bin' } });
+const node = parseToolDefinition('node', { source: { datasource: 'node-version' }, verify: { sha256: true }, publish: { lines: { 26: { from: '26.13.1' } } } });
 
 const layers = {
   'linux/arm64': { digest: 'sha256:bbb', size: 196083302, mediaType: 'application/vnd.oci.image.layer.v1.tar+gzip' },

@@ -10,11 +10,12 @@ const old = '2026-10-01T00:00:00Z';
 
 const java = (lines, removed) => parseToolDefinition('java', {
   source: { datasource: 'java-version' },
+  verify: { sha256: true },
   publish: { lines },
   install: { cacheFolder: 'Java_Temurin-Hotspot_jdk', archFolders: { amd64: 'x64', arm64: 'aarch64' } },
   ...(removed && { removed: { versions: removed, reason: 'test' } }),
 });
-const maven = (lines) => parseToolDefinition('maven', { source: { datasource: 'maven' }, publish: { lines }, install: { addToPath: 'bin' } });
+const maven = (lines) => parseToolDefinition('maven', { source: { datasource: 'maven' }, verify: { sha256: true }, publish: { lines }, install: { addToPath: 'bin' } });
 
 // Renovate getPkgReleases stand-in, per tool datasource; records which datasources were looked up.
 const upstreamOf = (versionsByDatasource, lookedUp = []) => async ({ datasource }) => {
@@ -73,7 +74,7 @@ test('a PR changing the build files of recorded versions without a revision bump
 
   assert.deepEqual((await run(maven(lines), ['tools/maven/install.sh', 'tools/maven/test.sh'])).warnings, [warning('tools/maven/install.sh')]);
   assert.deepEqual((await run(maven(lines), ['build/tool-dir'])).warnings, [warning('build/tool-dir')]);
-  const relocated = parseToolDefinition('maven', { source: { datasource: 'maven' }, publish: { lines }, install: { addToPath: 'bin', cacheFolder: 'Maven' } });
+  const relocated = parseToolDefinition('maven', { source: { datasource: 'maven' }, verify: { sha256: true }, publish: { lines }, install: { addToPath: 'bin', cacheFolder: 'Maven' } });
   assert.deepEqual((await run(relocated, ['tools/maven/tool.json'])).warnings, [warning('tools/maven/tool.json (install)')]);
   assert.deepEqual((await run(maven(lines), ['tools/maven/tool.json'], {})).warnings, [warning('tools/maven/tool.json (install)')]);
 
@@ -200,6 +201,7 @@ test('a manual revision the PR sets must be above the recorded one, which the re
 test('a platform upstream adds is built alone in dry run, and the next release replaces the version with it', async () => {
   const tool = parseToolDefinition('java', {
     source: { datasource: 'java-version', packageName: 'java-jdk?architecture={arch}' },
+    verify: { sha256: true },
     publish: { lines: { 21: { from: '21.0.13' } } },
     install: { cacheFolder: 'Java_Temurin-Hotspot_jdk', archFolders: { amd64: 'x64', arm64: 'aarch64' } },
   });

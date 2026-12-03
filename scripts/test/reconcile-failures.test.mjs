@@ -8,8 +8,8 @@ import { recordItem } from './record-item.mjs';
 const downloadFailed = (version) => [`#12 0.512 + curl -fsSL https://api.adoptium.net/v3/binary/version/jdk-${version}/linux/x64`, '#12 3.201 curl: (22) The requested URL returned error: 404', '#12 ERROR: process "/bin/sh -c install-tool" did not complete successfully: exit code: 22'].join('\n');
 const failure = (tool, version, step = 'build') => ({ tool, version, tag: `${tool}-${version.replace('+', '-')}-r1`, step, excerpt: downloadFailed(version) });
 
-const java = parseToolDefinition('java', { source: { datasource: 'java-version' }, publish: { lines: { 21: { from: '21.0.12' }, 25: { from: '25.0.1' } } } });
-const node = parseToolDefinition('node', { source: { datasource: 'node-version' }, publish: { lines: { 26: { from: '26.11.1' } } } });
+const java = parseToolDefinition('java', { source: { datasource: 'java-version' }, verify: { sha256: true }, publish: { lines: { 21: { from: '21.0.12' }, 25: { from: '25.0.1' } } } });
+const node = parseToolDefinition('node', { source: { datasource: 'node-version' }, verify: { sha256: true }, publish: { lines: { 26: { from: '26.11.1' } } } });
 // This run's builds (the plan's builds.json).
 const build = (version, line) => ({ tool: 'java', version, revision: 1, tag: `java-${version.replace('+', '-')}-r1`, line, platforms: 'linux/amd64,linux/arm64', reuse: '', reason: 'new', upstream: null });
 const builds = [build('21.0.13+5', '21'), build('21.0.14+7', '21'), build('25.0.2+4', '25')];

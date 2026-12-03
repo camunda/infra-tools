@@ -11,7 +11,7 @@ const old = '2026-10-01T00:00:00Z';
 // Renovate getPkgReleases stand-in: one release list for every lookup.
 const upstream = (versions, releaseTimestamp = old) => async () => ({ releases: versions.map((version) => ({ version, releaseTimestamp })) });
 
-const java = (lines, publish = {}) => parseToolDefinition('java', { source: { datasource: 'java-version' }, publish: { ...publish, lines } });
+const java = (lines, publish = {}) => parseToolDefinition('java', { source: { datasource: 'java-version' }, verify: { sha256: true }, publish: { ...publish, lines } });
 
 const decisions = (plan) => plan.versions.map((v) => `${v.version}: ${v.decision} (${v.reason})`);
 
@@ -37,6 +37,7 @@ test('a line publishes from its from on, "*" publishes newer versions in no othe
 test('every line state and the removed list decide the versions', async () => {
   const tool = parseToolDefinition('java', {
     source: { datasource: 'java-version' },
+    verify: { sha256: true },
     publish: {
       lines: {
         21: { from: '21.0.12', versions: ['21.0.10+7'], revisions: { '21.0.14+2': 2 } },
@@ -95,6 +96,7 @@ test('versions newer than minAge wait; a line can override minAge; pinned versio
 test('unstable versions are skipped by the tool versioning, unless pinned', async () => {
   const node = parseToolDefinition('node', {
     source: { datasource: 'node-version', versioning: 'semver' },
+    verify: { sha256: true },
     publish: { lines: { 26: { from: '26.11.0', versions: ['26.0.0-rc.1'] }, '*': { from: '27.0.0' } } },
   });
   const plan = await planTool(node, { lookup: upstream(['27.1.0', '26.0.0-rc.1', '26.11.1', '27.0.0', '27.1.0-rc.1']), now });
@@ -111,6 +113,7 @@ test('unstable versions are skipped by the tool versioning, unless pinned', asyn
 const perArchJava = (lines, perArch, lookups = []) => {
   const tool = parseToolDefinition('java', {
     source: { datasource: 'java-version', packageName: 'java-jdk?os=linux&architecture={arch}' },
+    verify: { sha256: true },
     publish: { lines },
     install: { archFolders: { amd64: 'x64', arm64: 'aarch64' } },
   });
@@ -163,6 +166,7 @@ test('a platform added once the install block changed builds every platform agai
   const { lookup } = perArchJava({ 21: { from: '21.0.12' } }, { x64: ['21.0.12+8'], aarch64: ['21.0.12+8'] });
   const relocated = parseToolDefinition('java', {
     source: { datasource: 'java-version', packageName: 'java-jdk?os=linux&architecture={arch}' },
+    verify: { sha256: true },
     publish: { lines: { 21: { from: '21.0.12' } } },
     install: { cacheFolder: 'Java_Temurin-Hotspot_jdk', archFolders: { amd64: 'x64', arm64: 'aarch64' } },
   });
