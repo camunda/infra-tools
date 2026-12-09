@@ -54,5 +54,33 @@
       }
     },
     "publishedAt": "2026-12-03T08:28:42.318Z"
+  },
+  {
+    "version": "26.15.0",
+    "line": "26",
+    "folderVersion": "26.15.0",
+    "revision": 1,
+    "tag": "node-26.15.0-r1",
+    "cacheFolder": "node",
+    "addToPath": null,
+    "platforms": {
+      "linux/amd64": {
+        "archFolder": "x64",
+        "manifest": "sha256:5b915f47fb17b27ce2e6e8a109c7aeb3af49fe0c234f40e53dae29e25e2176a2",
+        "digest": "sha256:918001423a4f4fe4b32a8cdad12729830c3c0069985d4eed0f8dbe1b6b66678b",
+        "size": 65894293,
+        "mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+        "upstream": "sha256:8cca2e7a67e8e7d21ba7929638b18c5ad1c77a3229c1105b687dd1522b7c3fc6"
+      },
+      "linux/arm64": {
+        "archFolder": "arm64",
+        "manifest": "sha256:0c18a40afa989ca8014ac0e9b345783c8dcae68b7e4f116ebf6c281700cb6f98",
+        "digest": "sha256:b5fddfa4411e802bca794db3f69ce7d332aad1bf5ad2abddbaf7edffe03fc113",
+        "size": 65399572,
+        "mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+        "upstream": "sha256:9e5b85bcf94d014fa1790a3215f9d72974ad5832fa9f9b9459fa01d415fd30af"
+      }
+    },
+    "publishedAt": "2026-12-09T10:07:44.994Z"
   }
 ]
