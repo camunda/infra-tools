@@ -105,7 +105,7 @@ jobs:
     # Called directly, not through the shared release action, which exposes neither skip input. target-branch: the branch of the
     # run, which the prepare job limits to main.
     - name: Create the draft release
-      uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+      uses: googleapis/release-please-action@668c1de704f17c706ec89857d41bc761a4835d9a # v5.0.2
       with:
         token: ${{ steps.app-token.outputs.token }}
         config-file: .github/config/release-please-config.json
@@ -531,7 +531,7 @@ jobs:
 
     # Only once every step passed: no draft is left, so the changelog starts at the latest release's tag.
     - name: Open or update the release PR
-      uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+      uses: googleapis/release-please-action@668c1de704f17c706ec89857d41bc761a4835d9a # v5.0.2
       with:
         token: ${{ steps.app-token.outputs.token }}
         config-file: .github/config/release-please-config.json
