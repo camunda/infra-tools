@@ -5,7 +5,7 @@
 FROM --platform=$BUILDPLATFORM ghcr.io/sigstore/cosign/cosign:v3.1.6@sha256:7d08ec40d6f6fd9ced81a498c367ee6d4dd90d73218f58a791f78661bdbef769 AS cosign
 
 # Ubuntu 24.04 (noble), pinned by digest: Renovate updates the digest (.github/renovate.json5).
-FROM --platform=$BUILDPLATFORM mirror.gcr.io/library/ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
+FROM --platform=$BUILDPLATFORM mirror.gcr.io/library/ubuntu:24.04@sha256:b70dd3c4c01054b2d52f59986b17a9b070612a0a8eee1bc8a8dde885bd120e18
 # gpg only turns the armored keys pinned in a tool into a keyring; gpgv checks the signatures.
 # hadolint ignore=DL3008
 RUN apt-get update -y \
