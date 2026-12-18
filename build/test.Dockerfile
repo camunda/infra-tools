@@ -4,7 +4,7 @@
 # One stage per release of UBUNTU_RELEASES (build/docker-bake.hcl), each pinned by digest: Renovate updates the digests, never the
 # releases.
 ARG UBUNTU=24.04
-FROM mirror.gcr.io/library/ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391 AS ubuntu-24.04
+FROM mirror.gcr.io/library/ubuntu:24.04@sha256:b70dd3c4c01054b2d52f59986b17a9b070612a0a8eee1bc8a8dde885bd120e18 AS ubuntu-24.04
 FROM mirror.gcr.io/library/ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd AS ubuntu-26.04
 FROM ubuntu-${UBUNTU}
 # The apt packages the tool's test needs (test.packages of its tool definition, e.g. a Java runtime for maven), as runners have
