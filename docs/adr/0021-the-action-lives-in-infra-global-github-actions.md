@@ -15,9 +15,9 @@ The contract between them is the index and the statement, `infra-tools-index/v1`
 
 The internal package grants read access to `infra-global-github-actions` for its CI ("Manage Actions access"). Consumers no longer see this repository's release notes: the release notes of the action carry what they need.
 
-Until the pull request that introduces this design is merged, the action stays in this repository (`action.yml` and `action/`), so one pull request can be tested end to end. It moves to `infra-global-github-actions/infra-tools/` after the merge, once the protections below exist. The release's smoke test changes with the move: until then it runs the action at the release's commit (`uses: ./` in `release.yml`), afterwards the newest released action, as consumers pin it.
+The action moves with camunda/infra-global-github-actions#952, and from then on `infra-global-github-actions/infra-tools/` is its only source. What still uses the action here follows afterwards, as an accepted risk (PLAN.md A20, F1–F5): this repository keeps a frozen copy (`action.yml` and `action/`) for its action tests, the release's smoke test and the sign job's keyring, until the tests move to `infra-global-github-actions`, the smoke test runs the newest released action as consumers pin it, and the sign job reads a keyring of its own checked against the action's; then the copy is deleted.
 
-What the action trusts is its own folder, so that folder is protected in `infra-global-github-actions` before the move:
+What the action trusts is its own folder, so that folder is protected in `infra-global-github-actions` before its first consumer (P3 to P6 follow the move, PLAN.md A21):
 
 - **P1**: `CODEOWNERS` assigns `infra-tools/keys/**`, `infra-tools/action.yml`, `infra-tools/**/*.sh` and `infra-tools/min-release` to the infra team.
 - **P2**: `CODEOWNERS` owns itself: `/.github/CODEOWNERS` belongs to the repository admins or the infra team.
