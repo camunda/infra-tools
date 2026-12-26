@@ -34,7 +34,7 @@ jobs:
 
     - name: Log in to FOSSA
       id: fossa-login
-      uses: camunda/infra-global-github-actions/fossa/oidc-login@398dd6792ed2a09edb9eb0e401cd7adedc010332 # fossa-1.1.4
+      uses: camunda/infra-global-github-actions/fossa/oidc-login@00818ae9b5eac1a6937144ae568add6f59dd1c28 # fossa-1.1.6
       with:
         provider-id: '81'
         username: ci-camunda-infra
